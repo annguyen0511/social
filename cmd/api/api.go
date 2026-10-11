@@ -150,6 +150,7 @@ func (app *application) mount() *chi.Mux {
 				r.Get("/", app.getPostHandler)
 				r.Get("/image/{imageName}", app.servePostImageHandler)
 				r.Post("/comment", app.createCommentHandler)
+				r.Get("/comments/{commentID}/replies", app.listRepliesHandler)
 				r.Put("/like", app.likeHandler)
 				r.Delete("/like", app.unlikeHandler)
 				r.Put("/save", app.saveHandler)
@@ -186,6 +187,7 @@ func (app *application) mount() *chi.Mux {
 				r.Get("/me/saved", app.listSavedHandler)
 				r.Get("/feed", app.getFeedHandler)
 				r.Get("/search", app.searchUsersHandler)
+				r.Get("/mentionable", app.listMentionableHandler)
 			})
 		})
 

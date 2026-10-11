@@ -48,11 +48,13 @@ type Storage struct {
 		ResetPassword(ctx context.Context, token string, hashed []byte) error
 		ChangePassword(ctx context.Context, userID int64, hashed []byte) error
 		Search(ctx context.Context, viewerID int64, q string, page PaginationQuery) ([]model.UserSummary, int64, error)
+		Mentionable(ctx context.Context, viewerID int64, q string, limit int) ([]model.MentionedUser, error)
 	}
 
 	Comment interface {
 		Create(context.Context, *model.Comment) error
-		GetByPostId(context.Context, int64) ([]model.Comment, error)
+		GetByPostId(ctx context.Context, postID, viewerID int64) ([]model.Comment, error)
+		GetReplies(ctx context.Context, postID, commentID, viewerID int64) ([]model.Comment, error)
 	}
 	Follow interface {
 		Follow(context.Context, int64, int64) error

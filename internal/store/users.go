@@ -579,3 +579,71 @@ func setPassword(ctx context.Context, tx *sql.Tx, userID int64, hashed []byte) e
 	}
 	return nil
 }
+
+// Mentionable finds the people viewerID may name in a post or a comment:
+// those they follow who follow them back, whose username or full name
+// contains q.
+//
+// Mutual rather than one-way, because a mention pulls someone into a
+// conversation and pulls a notification into their day. One-way would let
+// anyone reach a stranger by following them and typing their name, which is
+// how this feature turns into a way to shout at people.
+//
+// No pagination: this answers a typeahead, where anything past the first
+// handful is never looked at. A limit is all it needs.
+//
+// Mentionable tìm những người mà viewerID được phép nhắc tên trong bài hoặc
+// bình luận: những người họ theo dõi và cũng theo dõi lại họ, có username
+// hoặc họ tên chứa q.
+//
+// Hai chiều chứ không một chiều, vì một lần nhắc tên kéo ai đó vào cuộc trò
+// chuyện và kéo một thông báo vào ngày của họ. Một chiều sẽ cho phép bất kỳ
+// ai chạm tới một người lạ chỉ bằng cách theo dõi rồi gõ tên họ, và đó chính
+// là cách tính năng này biến thành một cái loa chĩa vào mặt người khác.
+//
+// Không phân trang: nó phục vụ một ô gợi ý, nơi không ai nhìn quá vài dòng
+// đầu. Chỉ cần một giới hạn là đủ.
+func (u *UserStore) Mentionable(ctx context.Context, viewerID int64, q string, limit int) ([]model.MentionedUser, error) {
+	ctx, cancel := context.WithTimeout(ctx, QueryTimeoutDuration)
+	defer cancel()
+
+	// The block clause is redundant while Block deletes follows both ways
+	// and Follow refuses during a block, but it keeps this query correct on
+	// its own rather than resting on an invariant maintained elsewhere.
+	//
+	// Mệnh đề chặn là thừa chừng nào Block còn xoá follow cả hai chiều và
+	// Follow còn từ chối khi đang bị chặn, nhưng nó giữ cho truy vấn này tự
+	// đúng chứ không dựa vào một bất biến được duy trì ở chỗ khác.
+	query := `
+	SELECT u.id, u.username, u.first_name, u.last_name, COALESCE(u.avatar_url, '')
+	FROM users u
+	WHERE u.is_active
+	  AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.following_id = u.id)
+	  AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.following_id = $1)
+	  AND NOT EXISTS (
+	        SELECT 1 FROM blocks b
+	        WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
+	           OR (b.blocker_id = u.id AND b.blocked_id = $1)
+	      )
+	  AND ($2 = '' OR u.username ILIKE '%' || $2 || '%'
+	       OR (u.first_name || ' ' || u.last_name) ILIKE '%' || $2 || '%')
+	ORDER BY similarity(u.username, $2) DESC, u.username
+	LIMIT $3
+	`
+
+	rows, err := u.db.QueryContext(ctx, query, viewerID, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	people := []model.MentionedUser{}
+	for rows.Next() {
+		var m model.MentionedUser
+		if err := rows.Scan(&m.ID, &m.UserName, &m.FirstName, &m.LastName, &m.AvatarURL); err != nil {
+			return nil, err
+		}
+		people = append(people, m)
+	}
+	return people, rows.Err()
+}

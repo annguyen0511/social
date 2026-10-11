@@ -41,6 +41,60 @@ func (s *BlockStore) Block(ctx context.Context, blockerId int64, blockedId int64
 		return err
 	}
 
+	// Erase the two of them from each other's conversations.
+	//
+	// This is a hard delete and unblocking does not bring any of it back.
+	// That is deliberate: hiding alone would leave the blocked person's
+	// words sitting under the blocker's post for everyone else to read, and
+	// a thread where only one side is visible reads as an unanswered
+	// accusation.
+	//
+	// The reach is "posts where the two would meet": a post written by
+	// either of them, or a post of someone else's where both have
+	// commented. A post the other has never touched is left alone — blocking
+	// one person must not wipe your own comment history everywhere.
+	//
+	// ON DELETE CASCADE on comments.parent_id means removing a top-level
+	// comment takes its whole reply thread, replies by uninvolved people
+	// included. That is the cost of not leaving answers hanging under a
+	// question nobody can see.
+	//
+	// Xoá dấu vết của hai người khỏi các cuộc trò chuyện của nhau.
+	//
+	// Đây là xoá hẳn và bỏ chặn không mang lại được gì. Có chủ đích: chỉ ẩn
+	// thôi thì lời của người bị chặn vẫn nằm dưới bài của người chặn cho mọi
+	// người khác đọc, mà một luồng chỉ thấy được một phía thì đọc ra như một
+	// lời buộc tội không ai đáp.
+	//
+	// Phạm vi là "những bài mà hai người chạm mặt nhau": bài do một trong
+	// hai viết, hoặc bài của người khác mà cả hai cùng có bình luận. Bài mà
+	// người kia chưa từng động tới thì không đụng đến — chặn một người không
+	// được phép xoá sạch lịch sử bình luận của chính bạn ở khắp nơi.
+	//
+	// ON DELETE CASCADE trên comments.parent_id nghĩa là xoá một bình luận
+	// gốc sẽ kéo theo cả luồng trả lời của nó, gồm cả trả lời của người
+	// không liên quan. Đó là cái giá của việc không để lại những câu trả lời
+	// treo lơ lửng dưới một câu hỏi không ai nhìn thấy.
+	dropComments := `
+	DELETE FROM comments c
+	WHERE c.user_id IN ($1, $2)
+	  AND EXISTS (
+	        SELECT 1 FROM posts p
+	        WHERE p.id = c.post_id
+	          AND (
+	            p.user_id IN ($1, $2)
+	            OR (
+	              EXISTS (SELECT 1 FROM comments x WHERE x.post_id = p.id AND x.user_id = $1)
+	              AND
+	              EXISTS (SELECT 1 FROM comments y WHERE y.post_id = p.id AND y.user_id = $2)
+	            )
+	          )
+	      )
+	`
+	if _, err := tx.ExecContext(ctx, dropComments, blockerId, blockedId); err != nil {
+		return err
+	}
+
 	insertBlock := `
 	INSERT INTO blocks (blocker_id, blocked_id)
 	VALUES ($1, $2)

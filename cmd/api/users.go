@@ -442,6 +442,47 @@ func (app *application) searchUsersHandler(w http.ResponseWriter, r *http.Reques
 	app.jsonResponse(w, r, http.StatusOK, newPagination(users, page, total), "users retrieved successfully")
 }
 
+// mentionableLimit is how many names the typeahead offers. A list longer
+// than this is scrolled rather than read, and the point of the box is to let
+// someone stop typing sooner.
+//
+// mentionableLimit là số cái tên mà ô gợi ý đưa ra. Danh sách dài hơn thế
+// thì người ta cuộn chứ không đọc, mà mục đích của cái ô này là để người
+// dùng thôi phải gõ sớm hơn.
+const mentionableLimit = 8
+
+// listMentionableHandler godoc
+//
+//	@Summary		People you may mention
+//	@Description	Returns the people the caller follows who also follow them back, narrowed by an optional query. This is the only set a mention may name: a one-way follow is not enough, because a mention puts a stranger into a conversation they did not join. An empty q returns the first few, so the list has something to show the moment an @ is typed.
+//	@Tags			User
+//	@Produce		json
+//	@Param			q	query		string	false	"Text to narrow by; omitted returns the first few"
+//	@Success		200	{array}		model.MentionedUser
+//	@Failure		401	{object}	JSONError
+//	@Failure		500	{object}	JSONError
+//	@Router			/users/mentionable [get]
+func (app *application) listMentionableHandler(w http.ResponseWriter, r *http.Request) {
+	// No minimum length here, unlike search. The box opens the instant an @
+	// is typed, before there is anything to search by, and an empty list at
+	// that moment reads as "you may mention nobody".
+	//
+	// Không có độ dài tối thiểu ở đây, khác với tìm kiếm. Ô gợi ý mở ra ngay
+	// khoảnh khắc gõ dấu @, lúc chưa có gì để tìm, mà một danh sách rỗng ở
+	// thời điểm đó đọc ra thành "bạn không được nhắc ai cả".
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+
+	people, err := app.store.User.Mentionable(r.Context(), authUser(r).ID, q, mentionableLimit)
+	if err != nil {
+		app.internalServerError(w, r, err)
+		return
+	}
+
+	if err := writeJSON(w, http.StatusOK, people); err != nil {
+		app.internalServerError(w, r, err)
+	}
+}
+
 type changePasswordRequest struct {
 	// CurrentPassword is what proves the person at the keyboard is the owner
 	// and not someone who sat down at an unlocked screen. A session cookie

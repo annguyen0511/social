@@ -304,7 +304,24 @@ func feedPostColumns(viewer string) string {
 	return `
 	p.id, p.user_id, u.username, u.first_name, u.last_name, COALESCE(u.avatar_url, ''),
 	p.title, p.content, p.tags, p.visibility, p.created_at, p.updated_at, p.version,
-	(SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
+	(
+		-- Counts replies as well as top-level comments, the way every app
+		-- that has both does, and leaves out anyone the reader has a block
+		-- with. A count that included hidden comments would promise a
+		-- conversation the detail page then refuses to show.
+		--
+		-- Đếm cả trả lời lẫn bình luận gốc, như mọi ứng dụng có cả hai thứ
+		-- vẫn làm, và bỏ qua những người đang có lệnh chặn với người đọc.
+		-- Một con số tính cả bình luận bị giấu sẽ hứa hẹn một cuộc trò
+		-- chuyện mà trang chi tiết sau đó từ chối hiển thị.
+		SELECT COUNT(*) FROM comments c
+		WHERE c.post_id = p.id
+		  AND NOT EXISTS (
+		        SELECT 1 FROM blocks b
+		        WHERE (b.blocker_id = ` + viewer + ` AND b.blocked_id = c.user_id)
+		           OR (b.blocker_id = c.user_id AND b.blocked_id = ` + viewer + `)
+		      )
+	) AS comment_count,
 	(SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
 	EXISTS (SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ` + viewer + `) AS is_liked,
 	EXISTS (SELECT 1 FROM saved_posts sp WHERE sp.post_id = p.id AND sp.user_id = ` + viewer + `) AS is_saved,

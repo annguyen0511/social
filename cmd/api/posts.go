@@ -521,7 +521,7 @@ func (app *application) getPostHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	comments, err := app.store.Comment.GetByPostId(r.Context(), post.ID)
+	comments, err := app.store.Comment.GetByPostId(r.Context(), post.ID, authUser(r).ID)
 	if err != nil {
 		app.internalServerError(w, r, err)
 		return
