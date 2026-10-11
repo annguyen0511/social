@@ -95,6 +95,32 @@ func (s *BlockStore) Block(ctx context.Context, blockerId int64, blockedId int64
 		return err
 	}
 
+	// Notifications between the two go as well, in both directions. A block
+	// means they have stopped reaching each other, and a bell still holding
+	// "they liked your post" from the person just blocked is exactly the
+	// reach that was meant to end.
+	//
+	// Unlike the comment sweep above this one needs no conditions: a
+	// notification is only ever about one person reaching another, so every
+	// row between them is one neither of them should still have.
+	//
+	// Thông báo giữa hai người cũng đi, ở cả hai chiều. Một lệnh chặn nghĩa
+	// là họ đã thôi chạm tới nhau, mà cái chuông còn giữ dòng "người này đã
+	// thích bài của bạn" từ chính người vừa bị chặn đúng là thứ tiếp xúc mà
+	// lệnh chặn nhằm chấm dứt.
+	//
+	// Khác với phần quét bình luận ở trên, chỗ này không cần điều kiện gì:
+	// một thông báo luôn luôn là việc một người chạm tới một người khác, nên
+	// mọi dòng giữa hai người đều là dòng mà không ai trong hai nên còn giữ.
+	dropNotifications := `
+	DELETE FROM notifications
+	WHERE (user_id = $1 AND actor_id = $2)
+	   OR (user_id = $2 AND actor_id = $1)
+	`
+	if _, err := tx.ExecContext(ctx, dropNotifications, blockerId, blockedId); err != nil {
+		return err
+	}
+
 	insertBlock := `
 	INSERT INTO blocks (blocker_id, blocked_id)
 	VALUES ($1, $2)

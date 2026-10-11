@@ -10,6 +10,8 @@ import "github.com/annguyen0511/social/internal/model"
 
 type MessageResponse Response[any] //@name MessageResponse
 
+type UnreadCountViewModelResponse Response[unreadCount] //@name UnreadCountViewModelResponse
+
 type UserRegisteredViewModelResponse Response[registeredUser]       //@name UserRegisteredViewModelResponse
 type ForgotPasswordViewModelResponse Response[forgotPasswordResult] //@name ForgotPasswordViewModelResponse
 
@@ -21,12 +23,14 @@ type LikeViewModelResponse Response[likeState]                    //@name LikeVi
 type SaveViewModelResponse Response[saveState]                    //@name SaveViewModelResponse
 type RepostViewModelResponse Response[repostState]                //@name RepostViewModelResponse
 
-type FeedPostViewModelPagination Pagination[model.FeedPost]       //@name FeedPostViewModelPagination
-type FollowViewModelPagination Pagination[model.Follow]           //@name FollowViewModelPagination
-type UserViewModelPagination Pagination[model.User]               //@name UserViewModelPagination
-type UserSummaryViewModelPagination Pagination[model.UserSummary] //@name UserSummaryViewModelPagination
+type FeedPostViewModelPagination Pagination[model.FeedPost]         //@name FeedPostViewModelPagination
+type FollowViewModelPagination Pagination[model.Follow]             //@name FollowViewModelPagination
+type UserViewModelPagination Pagination[model.User]                 //@name UserViewModelPagination
+type UserSummaryViewModelPagination Pagination[model.UserSummary]   //@name UserSummaryViewModelPagination
+type NotificationViewModelPagination Pagination[model.Notification] //@name NotificationViewModelPagination
 
-type FeedPostViewModelPaginationResponse Response[FeedPostViewModelPagination]       //@name FeedPostViewModelPaginationResponse
-type FollowViewModelPaginationResponse Response[FollowViewModelPagination]           //@name FollowViewModelPaginationResponse
-type UserViewModelPaginationResponse Response[UserViewModelPagination]               //@name UserViewModelPaginationResponse
-type UserSummaryViewModelPaginationResponse Response[UserSummaryViewModelPagination] //@name UserSummaryViewModelPaginationResponse
+type FeedPostViewModelPaginationResponse Response[FeedPostViewModelPagination]         //@name FeedPostViewModelPaginationResponse
+type FollowViewModelPaginationResponse Response[FollowViewModelPagination]             //@name FollowViewModelPaginationResponse
+type UserViewModelPaginationResponse Response[UserViewModelPagination]                 //@name UserViewModelPaginationResponse
+type UserSummaryViewModelPaginationResponse Response[UserSummaryViewModelPagination]   //@name UserSummaryViewModelPaginationResponse
+type NotificationViewModelPaginationResponse Response[NotificationViewModelPagination] //@name NotificationViewModelPaginationResponse

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/annguyen0511/social/internal/model"
 )
@@ -29,12 +30,31 @@ func (s *FollowStore) Follow(ctx context.Context, followerId int64, followingId 
 		return ErrBlocked
 	}
 
-	query := `
+	// RETURNING tells a new follow from a repeat. Following somebody you
+	// already follow changes nothing, and must not tell them again.
+	//
+	// RETURNING phân biệt một lượt theo dõi mới với một lần bấm lại. Theo
+	// dõi người mình vốn đã theo dõi thì không thay đổi gì, và không được
+	// phép báo cho họ lần nữa.
+	var followed int
+	err = tx.QueryRowContext(ctx, `
 	INSERT INTO follows (follower_id, following_id)
 	VALUES ($1, $2)
 	ON CONFLICT DO NOTHING
-	`
-	if _, err := tx.ExecContext(ctx, query, followerId, followingId); err != nil {
+	RETURNING 1`, followerId, followingId).Scan(&followed)
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		// Already following; nothing changed.
+		// Vốn đã theo dõi rồi; không có gì thay đổi.
+		return tx.Commit()
+	case err != nil:
+		return err
+	}
+
+	if err := notify(ctx, tx, newNotification{
+		UserID: followingId, ActorID: followerId, Kind: NotifyFollow,
+	}); err != nil {
 		return err
 	}
 

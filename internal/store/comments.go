@@ -89,7 +89,7 @@ func (s *CommentStore) Create(ctx context.Context, comment *model.Comment) error
 			return err
 		}
 		comment.Mentions = mentioned
-		return nil
+		return s.notifyAbout(ctx, tx, comment)
 	})
 }
 
@@ -520,6 +520,90 @@ func (s *CommentStore) attachMentions(ctx context.Context, comments []model.Comm
 	for i := range comments {
 		if got, ok := byComment[comments[i].ID]; ok {
 			comments[i].Mentions = got
+		}
+	}
+	return nil
+}
+
+// notifyAbout tells the people a new comment concerns.
+//
+// At most two kinds of person: whoever owns the thing being replied to, and
+// anyone named in the text. Both are capped at one notification each by the
+// unique index, so a comment that both replies to somebody and mentions them
+// reaches them once — as the reply, which is the more specific of the two.
+//
+// notifyAbout báo cho những người mà một bình luận mới có liên quan.
+//
+// Nhiều nhất là hai nhóm: chủ của thứ đang được trả lời, và những ai được
+// nhắc tên trong nội dung. Cả hai đều bị unique index giới hạn ở một thông
+// báo mỗi người, nên một bình luận vừa trả lời vừa nhắc tên ai đó sẽ tới họ
+// một lần — dưới dạng trả lời, vì đó là cái cụ thể hơn trong hai cái.
+func (s *CommentStore) notifyAbout(ctx context.Context, tx *sql.Tx, c *model.Comment) error {
+	// Everything here hangs off the post, so its author is needed either
+	// way: for a top-level comment they are the one being told, and for a
+	// reply they are the owner of the page it appears on.
+	//
+	// Mọi thứ ở đây đều treo vào bài viết, nên dù sao cũng cần tác giả của
+	// nó: với một bình luận gốc thì họ là người được báo, còn với một trả
+	// lời thì họ là chủ của trang mà nó xuất hiện trên đó.
+	var postAuthor int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT user_id FROM posts WHERE id = $1`, c.PostID).Scan(&postAuthor); err != nil {
+		return err
+	}
+
+	target := newNotification{
+		UserID: postAuthor, ActorID: c.UserID, Kind: NotifyComment,
+		PostID: c.PostID, CommentID: c.ID,
+	}
+
+	if c.ParentID != nil {
+		// A reply goes to whoever wrote the comment being replied to, not to
+		// the post's author. Telling the author about every reply in every
+		// thread under their post is how a popular post becomes a reason to
+		// turn notifications off.
+		//
+		// Một trả lời đi tới người đã viết bình luận được trả lời, không đi
+		// tới tác giả bài. Báo cho tác giả về mọi trả lời trong mọi luồng
+		// dưới bài của họ chính là cách một bài viết được nhiều người đọc
+		// biến thành lý do để người ta tắt thông báo.
+		var parentAuthor int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT user_id FROM comments WHERE id = $1`, *c.ParentID).Scan(&parentAuthor); err != nil {
+			return err
+		}
+		target = newNotification{
+			UserID: parentAuthor, ActorID: c.UserID, Kind: NotifyReply,
+			PostID: c.PostID, CommentID: c.ID,
+		}
+	}
+
+	if err := notify(ctx, tx, target); err != nil {
+		return err
+	}
+
+	// The mention list is already filtered to people who follow each other
+	// with the author, so there is nobody here who should not be reached.
+	//
+	// Danh sách nhắc tên vốn đã lọc còn những người theo dõi lẫn nhau với
+	// tác giả, nên ở đây không có ai là người không nên chạm tới.
+	for _, m := range c.Mentions {
+		// Skip the person already told about the comment itself. Without
+		// this they get the same comment twice, once as a reply and once as
+		// a mention, because the two are different rows in the unique index.
+		//
+		// Bỏ qua người vừa được báo về chính bình luận đó. Thiếu bước này họ
+		// sẽ nhận cùng một bình luận hai lần, một lần dạng trả lời và một
+		// lần dạng nhắc tên, vì hai cái là hai dòng khác nhau trong unique
+		// index.
+		if m.ID == target.UserID {
+			continue
+		}
+		if err := notify(ctx, tx, newNotification{
+			UserID: m.ID, ActorID: c.UserID, Kind: NotifyMention,
+			PostID: c.PostID, CommentID: c.ID,
+		}); err != nil {
+			return err
 		}
 	}
 	return nil

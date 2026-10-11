@@ -51,6 +51,12 @@ type Storage struct {
 		Mentionable(ctx context.Context, viewerID int64, q string, limit int) ([]model.MentionedUser, error)
 	}
 
+	Notification interface {
+		List(ctx context.Context, userID int64, page PaginationQuery) ([]model.Notification, int64, error)
+		UnreadCount(ctx context.Context, userID int64) (int64, error)
+		MarkRead(ctx context.Context, userID, id int64) error
+	}
+
 	Comment interface {
 		Create(context.Context, *model.Comment) error
 		GetByPostId(ctx context.Context, postID, viewerID int64) ([]model.Comment, error)
@@ -98,15 +104,16 @@ type Storage struct {
 
 func NewStorage(db *sql.DB) Storage {
 	return Storage{
-		Post:        &PostStore{db},
-		User:        &UserStore{db},
-		Comment:     &CommentStore{db},
-		Follow:      &FollowStore{db},
-		Block:       &BlockStore{db},
-		Like:        &LikeStore{db},
-		Save:        &SaveStore{db},
-		Repost:      &RepostStore{db},
-		CloseFriend: &CloseFriendStore{db},
+		Post:         &PostStore{db},
+		User:         &UserStore{db},
+		Comment:      &CommentStore{db},
+		Notification: &NotificationStore{db},
+		Follow:       &FollowStore{db},
+		Block:        &BlockStore{db},
+		Like:         &LikeStore{db},
+		Save:         &SaveStore{db},
+		Repost:       &RepostStore{db},
+		CloseFriend:  &CloseFriendStore{db},
 	}
 }
 

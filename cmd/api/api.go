@@ -161,6 +161,15 @@ func (app *application) mount() *chi.Mux {
 				r.Delete("/", app.deletePostHandler)
 			})
 		})
+		r.Route("/notifications", func(r chi.Router) {
+			r.Use(app.requireAuth)
+
+			r.Get("/", app.listNotificationsHandler)
+			r.Get("/unread-count", app.unreadNotificationsHandler)
+			r.Put("/read", app.readAllNotificationsHandler)
+			r.Put("/{notificationID}/read", app.readNotificationHandler)
+		})
+
 		r.Route("/users", func(r chi.Router) {
 			r.Use(app.requireAuth)
 			r.Route("/{userID}", func(r chi.Router) {

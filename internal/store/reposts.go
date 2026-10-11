@@ -56,13 +56,26 @@ func (s *RepostStore) Repost(ctx context.Context, postID, userID int64) error {
 		//
 		// Khoá chính là (post_id, user_id), nên lần bấm thứ hai không làm gì
 		// thay vì báo lỗi.
-		query := `
+		var reposted int
+		err = tx.QueryRowContext(ctx, `
 		INSERT INTO reposts (post_id, user_id)
 		VALUES ($1, $2)
 		ON CONFLICT DO NOTHING
-		`
-		_, err = tx.ExecContext(ctx, query, postID, userID)
-		return err
+		RETURNING 1`, postID, userID).Scan(&reposted)
+
+		// Already reposted, so nothing changed and the author hears nothing.
+		// Vốn đã repost rồi, nên không có gì thay đổi và tác giả không nghe
+		// thấy gì.
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		return notify(ctx, tx, newNotification{
+			UserID: authorID, ActorID: userID, Kind: NotifyRepost, PostID: postID,
+		})
 	})
 }
 
