@@ -8,7 +8,8 @@ import { HttpError, get, isUnauthorized } from '../../api/client'
 import type { Post, User } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
 import { UserAvatar } from '../users/UserAvatar'
-import { CommentForm } from './CommentForm'
+import { CommentForm } from '../comments/CommentForm'
+import { CommentItem } from '../comments/CommentItem'
 import { LikeButton } from './LikeButton'
 import { RepostButton } from './RepostButton'
 import { SaveButton } from './SaveButton'
@@ -119,6 +120,15 @@ export function PostDetailPage() {
   const isMine = me.data?.id === data.user_id
   const comments = data.comments ?? []
 
+  // Trả lời cũng là bình luận, nên con số ở đây phải tính cả chúng — nếu
+  // không nó sẽ lệch với con số trên thẻ bài ở feed, vốn đếm toàn bộ. Cả hai
+  // đều đã trừ những người bị chặn, nên chúng khớp nhau.
+  //
+  // A reply is a comment too, so this number has to include them — it would
+  // otherwise disagree with the one on the card in the feed, which counts
+  // everything. Both already leave out blocked people, so the two agree.
+  const commentCount = comments.reduce((total, comment) => total + 1 + comment.reply_count, 0)
+
   return (
     <main className="mx-auto max-w-2xl p-6">
       <BackButton />
@@ -174,7 +184,7 @@ export function PostDetailPage() {
       </Card>
 
       <section className="mt-6">
-        <h2 className="mb-3 font-semibold">{comments.length} bình luận</h2>
+        <h2 className="mb-3 font-semibold">{commentCount} bình luận</h2>
 
         <CommentForm postID={data.id} />
 
@@ -183,19 +193,7 @@ export function PostDetailPage() {
         ) : (
           <ul className="space-y-3">
             {comments.map((comment) => (
-              <li key={comment.id} className="rounded-xl border border-border p-4">
-                <Link
-                  to={`/users/${comment.user.id}`}
-                  className="flex items-center gap-2 text-sm font-medium hover:underline"
-                >
-                  <UserAvatar user={comment.user} className="size-6 text-[10px]" />@
-                  {comment.user.username}
-                </Link>
-                <p className="mt-2 whitespace-pre-wrap text-foreground/80">{comment.content}</p>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  {formatDateTime(comment.created_at)}
-                </p>
-              </li>
+              <CommentItem key={comment.id} comment={comment} postID={data.id} />
             ))}
           </ul>
         )}

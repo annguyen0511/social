@@ -79,14 +79,44 @@ export type FriendshipStatus = {
   is_close_friend: boolean
 }
 
+// Ai đó được nhắc tên. Ở một bình luận đã lưu chỉ có id và username, vì
+// client chỉ cần biết @token nào là thật; ô gợi ý thì trả thêm tên và ảnh để
+// vẽ được một dòng người dùng nhận ra.
+//
+// Somebody named in a body. A stored mention carries only id and username,
+// since the client only needs to know which @tokens are real; the typeahead
+// returns the name and picture too, so it can draw a row people recognise.
+export type MentionedUser = {
+  id: number
+  username: string
+  first_name?: string
+  last_name?: string
+  avatar_url?: string
+}
+
 export type Comment = {
   id: number
   post_id: number
   user_id: number
+  // null với bình luận gốc. Trả lời chỉ sâu một cấp, nên trường này không
+  // bao giờ trỏ tới một trả lời khác.
+  //
+  // null on a top-level comment. Replies are one level deep, so this never
+  // points at another reply.
+  parent_id: number | null
   content: string
   created_at: string
   updated_at: string
   user: User
+  // reply_count là tổng số, replies chỉ là vài cái đầu — hai con số khác
+  // nhau, và chênh lệch giữa chúng chính là dòng "xem tất cả N trả lời".
+  //
+  // reply_count is the total while replies holds only the first few — two
+  // different numbers, and the gap between them is the "see all N replies"
+  // line.
+  reply_count: number
+  replies: Comment[]
+  mentions: MentionedUser[]
 }
 
 // Chi tiết một bài: giống bài trong feed nhưng kèm danh sách bình luận, và

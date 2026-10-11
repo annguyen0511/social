@@ -16,7 +16,16 @@ import type { User } from '../../api/types'
  * được. Một thẻ <img> với src chết sẽ để lại ảnh vỡ, còn ở đây nó tự đổi sang
  * chữ cái đầu của tên.
  */
-export function UserAvatar({ user, className }: { user: User; className?: string }) {
+// Chỉ nhận ba trường nó thật sự dùng, không phải cả User. Một người được
+// gợi ý để tag không mang theo id hay email, mà cũng không cần: vẽ một avatar
+// chỉ cần tên và ảnh.
+//
+// Takes only the three fields it actually uses rather than a whole User.
+// Somebody offered in a mention list carries no id or email, and needs
+// none: drawing an avatar only takes a name and a picture.
+type AvatarUser = Pick<User, 'first_name' | 'last_name' | 'avatar_url'>
+
+export function UserAvatar({ user, className }: { user: AvatarUser; className?: string }) {
   const initials = `${user.first_name.at(0) ?? ''}${user.last_name.at(0) ?? ''}`.toUpperCase()
 
   return (
