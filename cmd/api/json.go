@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/annguyen0511/social/internal/model"
 	"github.com/go-playground/validator/v10"
 )
 
@@ -11,6 +12,31 @@ var Validate *validator.Validate
 
 func init() {
 	Validate = validator.New(validator.WithRequiredStructEnabled())
+
+	// Registration validates by tag while profile updates validate by hand,
+	// so the rule is registered here to keep both reading the same
+	// definition. Two copies of it would drift, and the one that drifted
+	// would let a username through that no mention can ever be parsed back
+	// out of.
+	//
+	// Luồng đăng ký kiểm bằng tag còn luồng cập nhật profile kiểm bằng tay,
+	// nên luật được đăng ký ở đây để cả hai cùng đọc một định nghĩa. Hai bản
+	// sao của nó sẽ lệch nhau, và bản lệch sẽ cho lọt một username mà không
+	// phép nhắc tên nào tách ngược ra được.
+	err := Validate.RegisterValidation("username", func(field validator.FieldLevel) bool {
+		return model.ValidUsername(field.Field().String())
+	})
+	// Only fails on an empty tag name or a nil function, both of which are
+	// mistakes in this very file rather than anything that can happen at run
+	// time. Carrying on would leave a `validate:"username"` tag silently
+	// doing nothing.
+	//
+	// Chỉ hỏng khi tên tag rỗng hoặc hàm là nil, cả hai đều là lỗi viết sai
+	// ngay trong file này chứ không phải thứ có thể xảy ra lúc chạy. Bỏ qua
+	// sẽ khiến tag `validate:"username"` lặng lẽ không kiểm gì cả.
+	if err != nil {
+		panic(err)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) error {

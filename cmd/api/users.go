@@ -167,11 +167,21 @@ func validateProfile(user *model.User) error {
 	for _, field := range []struct{ name, value string }{
 		{"first_name", user.FirstName},
 		{"last_name", user.LastName},
-		{"username", user.UserName},
 	} {
 		if n := len([]rune(field.value)); n < 2 || n > 100 {
 			return fmt.Errorf("%s must be between 2 and 100 characters", field.name)
 		}
+	}
+
+	// Username has its own rule, stricter than a length: a mention is parsed
+	// out of running text by it, so the characters it may contain are fixed
+	// by model.UsernamePattern rather than chosen here.
+	//
+	// Username có luật riêng, chặt hơn một phép đo độ dài: nó là thứ mà một
+	// lần nhắc @tên được tách ra khỏi văn bản liền mạch, nên tập ký tự nó
+	// được chứa do model.UsernamePattern quy định chứ không chọn ở đây.
+	if !model.ValidUsername(user.UserName) {
+		return model.ErrBadUsername
 	}
 
 	return nil

@@ -16,7 +16,7 @@ type createUserRequest struct {
 	FirstName string `json:"first_name" validate:"required,max=100,min=2" example:"An"`
 	LastName  string `json:"last_name" validate:"required,max=100,min=2" example:"Nguyen"`
 	Email     string `json:"email" validate:"required,email" example:"an.nguyen@example.com"`
-	UserName  string `json:"username" validate:"required,max=100,min=2" example:"an.nguyen"`
+	UserName  string `json:"username" validate:"required,username" example:"an.nguyen"`
 	Password  string `json:"password" validate:"required,min=8" example:"password123"`
 } //@name UserRegisterModel
 
