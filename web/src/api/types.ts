@@ -242,3 +242,29 @@ export type RegisteredUser = {
   // Chỉ có khi chạy ngoài production, nơi API chưa có mailer để gửi đi.
   token?: string
 }
+
+export type NotificationKind = 'follow' | 'like' | 'comment' | 'reply' | 'mention' | 'repost'
+
+// Thông báo mang sẵn người gây ra và đủ phần nội dung để nói rõ chuyện gì —
+// một danh sách hai mươi dòng đọc xong bằng một request, không phải hai mươi
+// request nữa để tra từng cái.
+//
+// A notification arrives with the person who caused it and enough of the
+// content to say what happened — a list of twenty is read in one request,
+// not twenty more to look each one up.
+export type Notification = {
+  id: number
+  kind: NotificationKind
+  actor: User
+  post_id: number | null
+  post_title?: string
+  comment_id: number | null
+  comment_text?: string
+  // null khi chưa đọc. Là mốc thời gian chứ không phải boolean, vì "họ thấy
+  // lúc nào" là câu hỏi sẽ được hỏi khi có gì đó sai.
+  //
+  // null while unread. A timestamp rather than a boolean, because "when did
+  // they see it" is the question asked when something looks wrong.
+  read_at: string | null
+  created_at: string
+}

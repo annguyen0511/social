@@ -12,6 +12,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from 'cn'
 import type { User } from '../../api/types'
+import { useUnreadCount } from '../notifications/useUnreadCount'
 import { useComposer } from '../posts/ComposerProvider'
 import { useSettings } from '../settings/SettingsProvider'
 import { UserAvatar } from '../users/UserAvatar'
@@ -33,7 +34,7 @@ const items: NavItem[] = [
   { label: 'Trang chủ', icon: House, to: '/' },
   { label: 'Khám phá', icon: Compass },
   { label: 'Tin nhắn', icon: MessageCircle },
-  { label: 'Thông báo', icon: Heart },
+  { label: 'Thông báo', icon: Heart, to: '/notifications' },
 ]
 
 const row = 'flex h-11 w-full items-center gap-4 rounded-lg px-2.5 transition-colors'
@@ -61,6 +62,7 @@ export function AppSidebar({
 }) {
   const openComposer = useComposer()
   const openSettings = useSettings()
+  const unread = useUnreadCount()
 
   return (
     // The rail widens on hover, and on focus-within as well so that reaching
@@ -103,7 +105,29 @@ export function AppSidebar({
               end
               className={({ isActive }) => cn(row, 'hover:bg-muted', isActive && 'bg-muted font-semibold')}
             >
-              <Icon className="size-6 shrink-0" />
+              <span className="relative grid size-6 shrink-0 place-items-center">
+                <Icon className="size-6" />
+                {/* Huy hiệu gắn vào icon chứ không gắn vào hàng: thanh bên
+                    thu gọn chỉ còn mỗi icon, nên con số phải đi theo icon
+                    thì mới nhìn thấy lúc thanh đang đóng.
+
+                    99+ vì một ô tròn phình ra theo con số sẽ xô lệch cả hàng
+                    icon, mà sau khoảng ấy thì con số chính xác cũng không
+                    nói thêm được gì.
+
+                    The badge hangs off the icon rather than the row: the
+                    rail collapses to icons only, so the number has to travel
+                    with the icon to be visible while it is closed.
+
+                    99+ because a pill that grows with the number would shove
+                    the icon column sideways, and past that point the exact
+                    figure says nothing more. */}
+                {to === '/notifications' && (unread.data?.count ?? 0) > 0 && (
+                  <span className="absolute -top-1 -right-2 grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-white">
+                    {unread.data!.count > 99 ? '99+' : unread.data!.count}
+                  </span>
+                )}
+              </span>
               <span className={labelText}>{label}</span>
             </NavLink>
           ) : (

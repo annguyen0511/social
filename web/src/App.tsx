@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { NotificationsPage } from './features/notifications/NotificationsPage'
 import { ConfirmPage } from './features/auth/ConfirmPage'
 import { ForgotPasswordPage } from './features/auth/ForgotPasswordPage'
 import { ResetPasswordPage } from './features/auth/ResetPasswordPage'
@@ -22,6 +23,7 @@ export function App() {
           <Route path="/" element={<FeedPage />} />
           <Route path="/users/:userID" element={<ProfilePage />} />
           <Route path="/posts/:postID" element={<PostDetailPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
         </Route>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
