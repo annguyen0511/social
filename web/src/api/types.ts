@@ -107,6 +107,10 @@ export type Comment = {
   content: string
   created_at: string
   updated_at: string
+  // Server tính sẵn, không để client so hai chuỗi thời gian.
+  // Computed by the server rather than left to the client to compare two
+  // formatted timestamps.
+  edited: boolean
   user: User
   // reply_count là tổng số, replies chỉ là vài cái đầu — hai con số khác
   // nhau, và chênh lệch giữa chúng chính là dòng "xem tất cả N trả lời".
@@ -243,7 +247,22 @@ export type RegisteredUser = {
   token?: string
 }
 
-export type NotificationKind = 'follow' | 'like' | 'comment' | 'reply' | 'mention' | 'repost'
+export type NotificationKind =
+  | 'follow'
+  | 'like'
+  | 'comment'
+  | 'reply'
+  | 'mention'
+  // Hai loại này đi tới người theo dõi, không đi tới người bị tác động.
+  // 'repost' là "bài của bạn vừa bị đăng lại"; 'new_repost' là "người bạn
+  // theo dõi vừa đăng lại một bài".
+  //
+  // These two go to followers rather than to the person acted upon.
+  // 'repost' is "your post was reposted"; 'new_repost' is "somebody you
+  // follow reposted something".
+  | 'repost'
+  | 'new_post'
+  | 'new_repost'
 
 // Thông báo mang sẵn người gây ra và đủ phần nội dung để nói rõ chuyện gì —
 // một danh sách hai mươi dòng đọc xong bằng một request, không phải hai mươi

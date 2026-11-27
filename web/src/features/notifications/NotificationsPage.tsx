@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Bell, Heart, MessageCircle, Repeat2, UserPlus } from 'lucide-react'
+import { Bell, Heart, MessageCircle, PencilLine, Repeat2, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { get, put } from '../../api/client'
@@ -26,6 +26,8 @@ const shapes: Record<NotificationKind, { icon: typeof Heart; verb: string }> = {
   reply: { icon: MessageCircle, verb: 'đã trả lời bình luận của bạn' },
   mention: { icon: MessageCircle, verb: 'đã nhắc đến bạn' },
   repost: { icon: Repeat2, verb: 'đã đăng lại bài viết của bạn' },
+  new_post: { icon: PencilLine, verb: 'vừa đăng bài mới' },
+  new_repost: { icon: Repeat2, verb: 'vừa đăng lại một bài' },
 }
 
 /**

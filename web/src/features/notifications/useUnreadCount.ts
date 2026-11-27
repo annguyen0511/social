@@ -1,22 +1,22 @@
 import { useQuery } from '@tanstack/react-query'
 import { get } from '../../api/client'
 
-// Hỏi lại mỗi phút. Đây là cách giao hàng của giai đoạn một và nó cố tình
-// không dùng hạ tầng gì: một request rỗng mỗi phút cho mỗi tab đang mở, chạm
-// đúng vào một partial index chỉ chứa các dòng chưa đọc.
+// Lưới đỡ, không phải cách giao hàng chính. Thứ đẩy con số này đi là luồng
+// SSE trong RealtimeProvider; vòng hỏi lại ở đây chỉ bắt những trường hợp
+// luồng đó chết âm thầm — proxy cắt kết nối, máy ngủ rồi thức dậy, một lỗi
+// mà EventSource không coi là lỗi.
 //
-// SSE là bước tiếp theo đúng đắn, nhưng chỉ khi một phút thật sự thấy lâu —
-// nó đổi lấy một goroutine và một kết nối HTTP giữ mãi cho mỗi người đang mở
-// trang, mà cái giá đó chưa đáng trả.
+// Năm phút chứ không phải một. Một phút là con số của thời polling là cách
+// duy nhất; giữ nguyên nó thì coi như chẳng bỏ đi được gì.
 //
-// Asked again every minute. This is stage one of delivery and it deliberately
-// uses no infrastructure: one empty request per minute per open tab, landing
-// on a partial index that holds only unread rows.
+// A safety net, not the delivery mechanism. What moves this number now is
+// the SSE stream in RealtimeProvider; the interval here only catches the
+// cases where that stream dies quietly — a proxy dropping the connection, a
+// laptop waking from sleep, a failure EventSource does not treat as one.
 //
-// SSE is the right next step, but only once a minute actually feels slow —
-// it trades a goroutine and a held-open HTTP connection per viewer, and that
-// price is not worth paying yet.
-const POLL_MS = 60_000
+// Five minutes rather than one. One minute was the figure from when polling
+// was the only way; keeping it would mean nothing had actually been saved.
+const POLL_MS = 5 * 60_000
 
 export function useUnreadCount() {
   return useQuery({

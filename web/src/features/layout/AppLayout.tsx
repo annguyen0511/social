@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, isUnauthorized, post } from '../../api/client'
 import type { User } from '../../api/types'
 import { ComposerProvider } from '../posts/ComposerProvider'
+import { RealtimeProvider } from '../realtime/RealtimeProvider'
 import { SettingsProvider } from '../settings/SettingsProvider'
 import { UserSearch } from '../users/UserSearch'
 import { AppSidebar } from './AppSidebar'
@@ -64,6 +65,7 @@ export function AppLayout() {
   return (
     <SettingsProvider>
       <ComposerProvider>
+        <RealtimeProvider>
         <div className="min-h-dvh">
           <AppSidebar me={me.data} onLogout={() => logout.mutate()} loggingOut={logout.isPending} />
 
@@ -82,6 +84,7 @@ export function AppLayout() {
             <Outlet />
           </div>
         </div>
+        </RealtimeProvider>
       </ComposerProvider>
     </SettingsProvider>
   )

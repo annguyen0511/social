@@ -193,7 +193,12 @@ export function PostDetailPage() {
         ) : (
           <ul className="space-y-3">
             {comments.map((comment) => (
-              <CommentItem key={comment.id} comment={comment} postID={data.id} />
+              <CommentItem
+                key={comment.id}
+                comment={comment}
+                postID={data.id}
+                meID={me.data?.id}
+              />
             ))}
           </ul>
         )}
