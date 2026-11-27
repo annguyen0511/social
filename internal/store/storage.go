@@ -30,6 +30,7 @@ type Storage struct {
 		HasImage(ctx context.Context, postID int64, fileName string) (bool, error)
 		Delete(context.Context, int64) error
 		GetUserFeed(context.Context, int64, PaginationQuery) ([]model.FeedPost, int64, error)
+		FeedAudience(ctx context.Context, authorID int64, visibility string, candidates []int64) ([]int64, error)
 		GetByUser(ctx context.Context, authorID, viewerID int64, page PaginationQuery) ([]model.FeedPost, int64, error)
 		CountByUser(ctx context.Context, authorID, viewerID int64) (int64, error)
 		GetSaved(ctx context.Context, viewerID int64, page PaginationQuery) ([]model.FeedPost, int64, error)
@@ -61,6 +62,9 @@ type Storage struct {
 		Create(context.Context, *model.Comment) error
 		GetByPostId(ctx context.Context, postID, viewerID int64) ([]model.Comment, error)
 		GetReplies(ctx context.Context, postID, commentID, viewerID int64) ([]model.Comment, error)
+		GetByID(ctx context.Context, postID, commentID int64) (*model.Comment, error)
+		Update(context.Context, *model.Comment) error
+		Delete(ctx context.Context, commentID int64) error
 	}
 	Follow interface {
 		Follow(context.Context, int64, int64) error
@@ -129,15 +133,43 @@ func NewStorage(db *sql.DB) Storage {
 // không, middleware.Recoverer sẽ giữ server sống với một connection kẹt ở
 // trạng thái "idle in transaction" và vẫn đang giữ khoá.
 func withTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
+	// Anything fn decides to nudge people about is thrown away unless the
+	// transaction commits. notify() records those decisions while still
+	// inside fn, where the rows it describes may yet be rolled back, so the
+	// mark taken here is what tells a real change from one that never
+	// happened.
+	//
+	// Mọi cú huých mà fn quyết định gửi đều bị vứt bỏ trừ khi transaction
+	// commit được. notify() ghi lại các quyết định đó khi còn ở trong fn,
+	// nơi những dòng dữ liệu nó mô tả vẫn có thể bị rollback, nên cái mốc
+	// lấy ở đây là thứ phân biệt một thay đổi thật với một thay đổi chưa
+	// từng xảy ra.
+	var mark int
+	pending := pendingFrom(ctx)
+	if pending != nil {
+		mark = pending.mark()
+	}
+	undo := func() {
+		if pending != nil {
+			pending.truncate(mark)
+		}
+	}
+
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
+		undo()
 		return err
 	}
 	defer tx.Rollback()
 
 	if err := fn(tx); err != nil {
+		undo()
 		return err
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		undo()
+		return err
+	}
+	return nil
 }

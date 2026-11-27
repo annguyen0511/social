@@ -15,35 +15,55 @@ type PostStore struct {
 	db *sql.DB
 }
 
+// Create stores a post and tells the author's followers about it.
+//
+// Both in one transaction. The notifications carry a foreign key to the
+// post, so they cannot be written before it exists; and written after the
+// post commits they could fail on their own, leaving a post nobody was told
+// about with nothing to show that anything went wrong.
+//
+// Create lưu một bài và báo cho những người theo dõi tác giả.
+//
+// Cả hai trong một transaction. Các thông báo mang khoá ngoại trỏ tới bài
+// nên không thể ghi trước khi bài tồn tại; mà ghi sau khi bài đã commit thì
+// chúng có thể tự hỏng, để lại một bài không ai được báo mà cũng chẳng có gì
+// cho thấy đã có chuyện gì sai.
 func (s *PostStore) Create(ctx context.Context, post *model.Post) error {
-	query := `
-	INSERT INTO posts (content, title, user_id, tags, visibility)
-	VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at, updated_at
-	`
-
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeoutDuration)
 	defer cancel()
 
-	err := s.db.QueryRowContext(
-		ctx,
-		query,
-		post.Content,
-		post.Title,
-		post.UserID,
-		pq.Array(post.Tags),
-		post.Visibility,
-	).
-		Scan(
-			&post.ID,
-			&post.CreatedAt,
-			&post.UpdatedAt,
-		)
+	return withTx(ctx, s.db, func(tx *sql.Tx) error {
+		query := `
+		INSERT INTO posts (content, title, user_id, tags, visibility)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at, updated_at
+		`
 
-	if err != nil {
-		return err
-	}
+		err := tx.QueryRowContext(
+			ctx,
+			query,
+			post.Content,
+			post.Title,
+			post.UserID,
+			pq.Array(post.Tags),
+			post.Visibility,
+		).
+			Scan(
+				&post.ID,
+				&post.CreatedAt,
+				&post.UpdatedAt,
+			)
 
-	return nil
+		if err != nil {
+			return err
+		}
+
+		// The author is both the actor and the post's owner here, which is
+		// why the same id goes in twice.
+		//
+		// Ở đây tác giả vừa là người gây ra vừa là chủ bài, nên cùng một id
+		// được truyền vào hai lần.
+		return notifyFollowers(ctx, tx, NotifyNewPost, post.UserID, post.ID, post.UserID, post.Visibility)
+	})
 }
 
 func (s *PostStore) Update(ctx context.Context, post *model.Post) error {
@@ -592,4 +612,73 @@ func (s *PostStore) GetSaved(ctx context.Context, viewerID int64, page Paginatio
 	`
 
 	return paginate(ctx, s.db, page, countQuery, pageQuery, []any{viewerID}, scanFeedPost)
+}
+
+// FeedAudience narrows a list of candidates down to those whose feed the
+// post belongs in.
+//
+// It takes the candidates rather than working them out, because the only
+// people worth asking about are the ones currently listening — a handful,
+// while the author's followers could be thousands. Passing them in turns a
+// fan-out into one small query.
+//
+// The rules match GetUserFeed exactly: your own posts, plus posts by people
+// you follow, minus anything a close-friends setting keeps from you. They
+// have to match. A post pushed here but filtered out there would show a
+// "new posts" prompt that leads to nothing.
+//
+// FeedAudience thu hẹp một danh sách ứng viên xuống còn những người mà bài
+// viết thuộc về feed của họ.
+//
+// Nó nhận sẵn danh sách ứng viên chứ không tự tìm, vì những người duy nhất
+// đáng hỏi là những người đang lắng nghe — chỉ vài người, trong khi số người
+// theo dõi tác giả có thể lên hàng nghìn. Truyền vào như vậy biến một cuộc
+// phát tán thành một truy vấn nhỏ.
+//
+// Luật ở đây khớp chính xác với GetUserFeed: bài của chính mình, cộng bài
+// của những người mình theo dõi, trừ đi những gì cài đặt bạn thân không cho
+// xem. Chúng buộc phải khớp. Một bài được đẩy ở đây nhưng bị lọc ở kia sẽ
+// hiện lời mời "có bài mới" dẫn tới chỗ trống.
+func (s *PostStore) FeedAudience(ctx context.Context, authorID int64, visibility string, candidates []int64) ([]int64, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, QueryTimeoutDuration)
+	defer cancel()
+
+	query := `
+	SELECT c.id
+	FROM unnest($3::bigint[]) AS c(id)
+	WHERE c.id = $1
+	   OR (
+	        EXISTS (
+	          SELECT 1 FROM follows f
+	          WHERE f.follower_id = c.id AND f.following_id = $1
+	        )
+	        AND (
+	          $2 = 'public'
+	          OR EXISTS (
+	            SELECT 1 FROM close_friends cf
+	            WHERE cf.user_id = $1 AND cf.friend_id = c.id
+	          )
+	        )
+	      )
+	`
+
+	rows, err := s.db.QueryContext(ctx, query, authorID, visibility, pq.Array(candidates))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

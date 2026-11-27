@@ -38,6 +38,7 @@ const repliesShown = 3
 // luận.
 const commentColumns = `
 	c.id, c.post_id, c.user_id, c.parent_id, c.content, c.created_at, c.updated_at,
+	c.updated_at > c.created_at AS edited,
 	u.id, u.username, u.first_name, u.last_name, COALESCE(u.avatar_url, '')`
 
 // notBlockedCommenter hides comments by anyone the reader has a block with,
@@ -63,7 +64,7 @@ const notBlockedCommenter = `
 func scanComment(rows interface{ Scan(...any) error }) (model.Comment, error) {
 	var c model.Comment
 	err := rows.Scan(
-		&c.ID, &c.PostID, &c.UserID, &c.ParentID, &c.Content, &c.CreatedAt, &c.UpdatedAt,
+		&c.ID, &c.PostID, &c.UserID, &c.ParentID, &c.Content, &c.CreatedAt, &c.UpdatedAt, &c.Edited,
 		&c.User.ID, &c.User.UserName, &c.User.FirstName, &c.User.LastName, &c.User.AvatarURL,
 	)
 	return c, err
@@ -193,7 +194,7 @@ func (s *CommentStore) GetByPostId(ctx context.Context, postID, viewerID int64) 
 	for rows.Next() {
 		var c model.Comment
 		if err := rows.Scan(
-			&c.ID, &c.PostID, &c.UserID, &c.ParentID, &c.Content, &c.CreatedAt, &c.UpdatedAt,
+			&c.ID, &c.PostID, &c.UserID, &c.ParentID, &c.Content, &c.CreatedAt, &c.UpdatedAt, &c.Edited,
 			&c.User.ID, &c.User.UserName, &c.User.FirstName, &c.User.LastName, &c.User.AvatarURL,
 			&c.ReplyCount,
 		); err != nil {
@@ -605,6 +606,165 @@ func (s *CommentStore) notifyAbout(ctx context.Context, tx *sql.Tx, c *model.Com
 		}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// GetByID loads one comment, scoped to the post it is supposed to be on.
+//
+// Both ids, not just the comment's: without the post in the WHERE clause an
+// id from another post would load fine and the handler would then let
+// somebody edit it through a URL whose gating middleware checked a different
+// post entirely.
+//
+// GetByID lấy một bình luận, giới hạn trong bài mà nó được cho là thuộc về.
+//
+// Cả hai id chứ không chỉ id bình luận: thiếu bài trong mệnh đề WHERE thì
+// một id của bài khác vẫn nạp được, và handler sẽ cho phép sửa nó qua một
+// URL mà middleware canh cổng đã kiểm một bài hoàn toàn khác.
+func (s *CommentStore) GetByID(ctx context.Context, postID, commentID int64) (*model.Comment, error) {
+	ctx, cancel := context.WithTimeout(ctx, QueryTimeoutDuration)
+	defer cancel()
+
+	query := `
+	SELECT ` + commentColumns + `
+	FROM comments c
+	JOIN users u ON u.id = c.user_id
+	WHERE c.id = $1 AND c.post_id = $2
+	`
+
+	row := s.db.QueryRowContext(ctx, query, commentID, postID)
+	c, err := scanComment(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	c.Replies = []model.Comment{}
+	return &c, nil
+}
+
+// Update rewrites a comment's text and re-resolves who it mentions.
+//
+// The mentions have to be redone, not left alone: editing "@an xem nhé" into
+// "@binh xem nhé" would otherwise leave an linked and binh not, so the text
+// would name one person while the links and the notifications pointed at
+// another.
+//
+// Only people who were not already mentioned are told. Somebody named before
+// the edit and still named after it has already had their notification, and
+// re-sending it would push the same comment back to the top of their list
+// every time the author fixed a typo.
+//
+// Update viết lại nội dung một bình luận và tra lại những ai được nhắc tên.
+//
+// Phần nhắc tên bắt buộc phải làm lại chứ không để nguyên: sửa "@an xem nhé"
+// thành "@binh xem nhé" mà giữ nguyên thì an vẫn còn liên kết còn binh thì
+// không, thành ra chữ gọi tên một người trong khi đường dẫn và thông báo lại
+// trỏ tới người khác.
+//
+// Chỉ những ai chưa từng được nhắc mới được báo. Người đã có tên trước khi
+// sửa và vẫn còn tên sau khi sửa thì đã nhận thông báo rồi, mà gửi lại sẽ
+// đẩy cùng một bình luận lên đầu danh sách của họ mỗi lần tác giả sửa một
+// lỗi gõ.
+func (s *CommentStore) Update(ctx context.Context, c *model.Comment) error {
+	ctx, cancel := context.WithTimeout(ctx, QueryTimeoutDuration)
+	defer cancel()
+
+	return withTx(ctx, s.db, func(tx *sql.Tx) error {
+		// Read who was mentioned before anything changes. After the delete
+		// below there is no way back to this list.
+		//
+		// Đọc xem trước đó ai đã được nhắc, trước khi có gì thay đổi. Sau
+		// lệnh xoá bên dưới thì không còn đường nào lấy lại danh sách này.
+		before := map[int64]bool{}
+		rows, err := tx.QueryContext(ctx,
+			`SELECT user_id FROM mentions WHERE comment_id = $1`, c.ID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			before[id] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		err = tx.QueryRowContext(ctx, `
+			UPDATE comments SET content = $1, updated_at = NOW()
+			WHERE id = $2
+			RETURNING updated_at, updated_at > created_at`,
+			c.Content, c.ID).Scan(&c.UpdatedAt, &c.Edited)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+
+		if _, err := tx.ExecContext(ctx, `DELETE FROM mentions WHERE comment_id = $1`, c.ID); err != nil {
+			return err
+		}
+
+		mentioned, err := s.saveMentions(ctx, tx, c)
+		if err != nil {
+			return err
+		}
+		c.Mentions = mentioned
+
+		for _, m := range mentioned {
+			if before[m.ID] {
+				continue
+			}
+			if err := notify(ctx, tx, newNotification{
+				UserID: m.ID, ActorID: c.UserID, Kind: NotifyMention,
+				PostID: c.PostID, CommentID: c.ID,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Delete removes a comment.
+//
+// Its replies go with it, through the ON DELETE CASCADE on
+// comments.parent_id, and so do its mentions and every notification that
+// pointed at it. Replies by other people are included in that, which is the
+// same trade already made for the block sweep: a thread of answers hanging
+// under a question that is no longer there reads as a conversation with half
+// of it missing.
+//
+// Delete xoá một bình luận.
+//
+// Các trả lời của nó đi theo, qua ON DELETE CASCADE trên comments.parent_id,
+// và phần nhắc tên cùng mọi thông báo trỏ tới nó cũng vậy. Trả lời của người
+// khác nằm trong số đó, đúng bằng sự đánh đổi đã chọn cho phần quét khi chặn:
+// một chuỗi câu đáp treo dưới một câu hỏi không còn ở đó nữa thì đọc ra như
+// một cuộc trò chuyện bị mất một nửa.
+func (s *CommentStore) Delete(ctx context.Context, commentID int64) error {
+	ctx, cancel := context.WithTimeout(ctx, QueryTimeoutDuration)
+	defer cancel()
+
+	res, err := s.db.ExecContext(ctx, `DELETE FROM comments WHERE id = $1`, commentID)
+	if err != nil {
+		return err
+	}
+
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
 	}
 	return nil
 }

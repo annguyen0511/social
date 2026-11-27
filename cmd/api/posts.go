@@ -250,6 +250,14 @@ func (app *application) createPostHandler(w http.ResponseWriter, r *http.Request
 		})
 	}
 
+	// Sau khi bài đã hoàn chỉnh, kể cả ảnh. Đẩy sớm hơn thì người nhận sẽ
+	// tải lại và thấy một bài chưa có ảnh.
+	//
+	// After the post is complete, images included. Pushing any earlier
+	// would have the recipients refetch and find a post with no pictures
+	// on it yet.
+	app.fanOutNewPost(r, &post)
+
 	if err := app.jsonResponse(w, r, http.StatusCreated, post, "Post created successfully"); err != nil {
 		app.internalServerError(w, r, err)
 		return

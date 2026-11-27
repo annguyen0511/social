@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/annguyen0511/social/internal/model"
+	"github.com/annguyen0511/social/internal/realtime"
 )
 
 // The kinds a notification can be. Strings rather than an enum type: they go
@@ -21,6 +22,17 @@ const (
 	NotifyReply   = "reply"
 	NotifyMention = "mention"
 	NotifyRepost  = "repost"
+
+	// Hai loại dưới đây đi tới người theo dõi, không đi tới người bị tác
+	// động. NotifyRepost là "bài của bạn vừa bị đăng lại"; NotifyNewRepost
+	// là "người bạn theo dõi vừa đăng lại một bài". Cùng hành động, hai
+	// người đọc khác nhau.
+	//
+	// The two below go to followers rather than to the person acted upon.
+	// NotifyRepost is "your post was reposted"; NotifyNewRepost is
+	// "somebody you follow reposted something". One action, two readers.
+	NotifyNewPost   = "new_post"
+	NotifyNewRepost = "new_repost"
 )
 
 type NotificationStore struct {
@@ -92,7 +104,18 @@ func notify(ctx context.Context, tx *sql.Tx, n newNotification) error {
 		ON CONFLICT (user_id, actor_id, kind, COALESCE(post_id, 0), COALESCE(comment_id, 0))
 		DO UPDATE SET created_at = NOW(), read_at = NULL`,
 		n.UserID, n.ActorID, n.Kind, n.PostID, n.CommentID)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// Recorded, not sent. The row above is still inside a transaction that
+	// may not survive; withTx throws this away if it does not.
+	//
+	// Ghi lại chứ chưa gửi. Dòng dữ liệu phía trên vẫn nằm trong một
+	// transaction có thể không sống sót; withTx sẽ vứt bỏ cú huých này nếu
+	// điều đó xảy ra.
+	collectEvent(ctx, n.UserID, realtime.KindNotification)
+	return nil
 }
 
 // List returns a page of somebody's notifications, newest first.
@@ -207,4 +230,88 @@ func (s *NotificationStore) MarkRead(ctx context.Context, userID, id int64) erro
 			WHERE user_id = $1 AND created_at < NOW() - interval '90 days'`, userID)
 		return err
 	})
+}
+
+// notifyFollowers tells everyone following actorID that they have posted or
+// reposted something.
+//
+// This is the first notification that goes to many people at once, and it is
+// one statement rather than a loop. A loop would be one round trip per
+// follower, inside the same transaction the post is being written in — a
+// person with a thousand followers would hold that transaction open for a
+// thousand round trips while everyone else waited on the table.
+//
+// RETURNING is not decoration either: the rows it gives back are exactly who
+// needs waking up over the event stream, and there is no other way to learn
+// that from a set-based insert.
+//
+// notifyFollowers báo cho mọi người đang theo dõi actorID rằng họ vừa đăng
+// hoặc đăng lại một bài.
+//
+// Đây là loại thông báo đầu tiên gửi tới nhiều người cùng lúc, và nó là một
+// câu lệnh chứ không phải một vòng lặp. Vòng lặp sẽ là một lượt gọi cho mỗi
+// người theo dõi, ngay bên trong transaction đang ghi bài — một người có một
+// nghìn người theo dõi sẽ giữ transaction ấy mở suốt một nghìn lượt gọi
+// trong khi mọi người khác chờ cái bảng.
+//
+// RETURNING cũng không phải để trang trí: những dòng nó trả về chính là
+// những ai cần được đánh thức qua luồng sự kiện, mà một lệnh chèn theo tập
+// hợp thì không còn cách nào khác để biết điều đó.
+func notifyFollowers(ctx context.Context, tx *sql.Tx, kind string, actorID, postID, postAuthorID int64, visibility string) error {
+	// excludeAuthor keeps the post's own author out of a repost fan-out:
+	// they are already being told "somebody reposted your post", and the
+	// two would arrive together saying almost the same thing.
+	//
+	// For a new post the author is the actor, and the CHECK constraint
+	// forbids notifying yourself, so nothing extra is needed there.
+	//
+	// excludeAuthor giữ cho chính tác giả bài viết nằm ngoài đợt phát tán
+	// của một lượt đăng lại: họ vốn đã được báo "ai đó đã đăng lại bài của
+	// bạn", mà hai cái sẽ tới cùng lúc và nói gần như một điều.
+	//
+	// Với một bài mới thì tác giả chính là người gây ra, và ràng buộc CHECK
+	// cấm tự báo cho mình, nên ở đó không cần thêm gì.
+	query := `
+	INSERT INTO notifications (user_id, actor_id, kind, post_id)
+	SELECT f.follower_id, $1, $2, $3
+	FROM follows f
+	WHERE f.following_id = $1
+	  AND f.follower_id <> $4
+	  AND (
+	    -- Cùng luật hiển thị với feed: bài riêng tư chỉ tới bạn thân. Một
+	    -- thông báo về bài mình không mở được còn tệ hơn là không có.
+	    --
+	    -- The same visibility rule as the feed: a private post reaches only
+	    -- close friends. A notification about something you cannot open is
+	    -- worse than no notification.
+	    $5 = 'public'
+	    OR EXISTS (
+	      SELECT 1 FROM close_friends cf
+	      WHERE cf.user_id = $6 AND cf.friend_id = f.follower_id
+	    )
+	  )
+	  AND NOT EXISTS (
+	    SELECT 1 FROM blocks b
+	    WHERE (b.blocker_id = f.follower_id AND b.blocked_id = $1)
+	       OR (b.blocker_id = $1 AND b.blocked_id = f.follower_id)
+	  )
+	ON CONFLICT (user_id, actor_id, kind, COALESCE(post_id, 0), COALESCE(comment_id, 0))
+	DO UPDATE SET created_at = NOW(), read_at = NULL
+	RETURNING user_id
+	`
+
+	rows, err := tx.QueryContext(ctx, query, actorID, kind, postID, postAuthorID, visibility, postAuthorID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var userID int64
+		if err := rows.Scan(&userID); err != nil {
+			return err
+		}
+		collectEvent(ctx, userID, realtime.KindNotification)
+	}
+	return rows.Err()
 }

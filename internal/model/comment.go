@@ -17,7 +17,30 @@ type Comment struct {
 	Content   string `json:"content" db:"content"`
 	CreatedAt string `json:"created_at" db:"created_at"`
 	UpdatedAt string `json:"updated_at" db:"updated_at"`
-	User      User   `json:"user"`
+
+	// Edited says the text is not what was first posted.
+	//
+	// Computed in SQL rather than left to the client to work out by
+	// comparing two timestamps: they are formatted strings here, and an
+	// equality test on those is the kind of thing that silently stops
+	// working when a driver or a column type changes.
+	//
+	// It matters because a comment can be replied to. Rewriting one after
+	// somebody answered it, with nothing on screen to say so, turns their
+	// reply into an answer to a question that was never asked.
+	//
+	// Edited cho biết nội dung không còn là thứ đã đăng lúc đầu.
+	//
+	// Tính bằng SQL chứ không để client tự suy ra bằng cách so hai mốc thời
+	// gian: ở đây chúng là chuỗi đã định dạng, mà một phép so bằng trên đó
+	// là loại thứ lặng lẽ thôi hoạt động khi đổi driver hay đổi kiểu cột.
+	//
+	// Nó quan trọng vì một bình luận có thể bị trả lời. Viết lại nó sau khi
+	// có người đáp, mà không có gì trên màn hình nói ra, sẽ biến câu trả lời
+	// của họ thành lời đáp cho một câu hỏi chưa từng được hỏi.
+	Edited bool `json:"edited"`
+
+	User User `json:"user"`
 
 	// ReplyCount is how many replies this comment has in total, which is not
 	// the same as len(Replies): a list only carries the first few, and the

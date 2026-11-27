@@ -9,6 +9,7 @@ import (
 	"github.com/annguyen0511/social/internal/db"
 	"github.com/annguyen0511/social/internal/env"
 	"github.com/annguyen0511/social/internal/mailer"
+	"github.com/annguyen0511/social/internal/realtime"
 	"github.com/annguyen0511/social/internal/store"
 	"github.com/annguyen0511/social/internal/upload"
 	"go.uber.org/zap"
@@ -145,6 +146,7 @@ func main() {
 		authenticator: authenticator,
 		avatars:       avatars,
 		postImages:    postImages,
+		hub:           realtime.New(),
 	}
 
 	mux := app.mount()

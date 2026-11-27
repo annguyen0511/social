@@ -73,9 +73,27 @@ func (s *RepostStore) Repost(ctx context.Context, postID, userID int64) error {
 			return err
 		}
 
-		return notify(ctx, tx, newNotification{
+		if err := notify(ctx, tx, newNotification{
 			UserID: authorID, ActorID: userID, Kind: NotifyRepost, PostID: postID,
-		})
+		}); err != nil {
+			return err
+		}
+
+		// Những người theo dõi người đăng lại cũng được báo — nhưng phải
+		// lấy visibility của bài gốc, không phải của người đăng lại. Đăng
+		// lại một bài chỉ dành cho bạn thân không được phép mở nó ra cho
+		// người ngoài.
+		//
+		// The reposter's followers hear about it too — but the original
+		// post's visibility is what decides who, not the reposter's.
+		// Reposting a close-friends post must not open it to anybody else.
+		var visibility string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT visibility FROM posts WHERE id = $1`, postID).Scan(&visibility); err != nil {
+			return err
+		}
+
+		return notifyFollowers(ctx, tx, NotifyNewRepost, userID, postID, authorID, visibility)
 	})
 }
 

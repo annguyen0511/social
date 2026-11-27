@@ -8,6 +8,7 @@ import (
 	"github.com/annguyen0511/social/docs" // This is required to generate swagger docs
 	"github.com/annguyen0511/social/internal/auth"
 	"github.com/annguyen0511/social/internal/mailer"
+	"github.com/annguyen0511/social/internal/realtime"
 	"github.com/annguyen0511/social/internal/store"
 	"github.com/annguyen0511/social/internal/upload"
 	"github.com/go-chi/chi/v5"
@@ -25,6 +26,7 @@ type application struct {
 	authenticator auth.Authenticator
 	avatars       *upload.Store
 	postImages    *upload.Store
+	hub           *realtime.Hub
 }
 
 type config struct {
@@ -91,10 +93,17 @@ func (app *application) mount() *chi.Mux {
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 
-	// Set a timeout value on the request context (ctx), that will signal
-	// through ctx.Done() that the request has timed out and further
-	// processing should be stopped.
-	r.Use(middleware.Timeout(60 * time.Second))
+	// Deliberately NOT r.Use: the timeout belongs on every route except the
+	// event stream, which is meant to stay open for hours. Applied at the
+	// root it would cancel that request's context after a minute, and
+	// nothing inside the handler can undo a deadline already on the
+	// context — the route has to sit outside it instead.
+	//
+	// Cố tình KHÔNG dùng r.Use: giới hạn thời gian này thuộc về mọi route
+	// trừ luồng sự kiện, vốn sinh ra để mở hàng giờ. Đặt ở gốc thì nó sẽ huỷ
+	// context của request đó sau một phút, mà không gì bên trong handler gỡ
+	// được một deadline đã nằm trên context — route buộc phải nằm ngoài nó.
+	withTimeout := middleware.Timeout(60 * time.Second)
 
 	// AllowCredentials is what lets the browser send the session cookie to
 	// another origin; it forbids the "*" wildcard, so the origins must be
@@ -112,116 +121,140 @@ func (app *application) mount() *chi.Mux {
 	}))
 
 	r.Route("/v1", func(r chi.Router) {
-		r.Get("/health", app.healthCheckHandler)
-
-		// Relative to /v1/swagger/index.html, so it resolves to
-		// /v1/swagger/doc.json on whatever host and port serves the page.
-		r.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
-
-		// Outside requireAuth so an <img> loads on its own. See
-		// serveAvatarHandler.
+		// The one route that must outlive a request timeout. It sits here,
+		// before the group below applies one, and carries requireAuth of its
+		// own.
 		//
-		// Nằm ngoài requireAuth để một thẻ <img> tự tải được. Xem
-		// serveAvatarHandler.
-		r.Get("/uploads/avatars/{name}", app.serveAvatarHandler)
+		// Route duy nhất phải sống lâu hơn một giới hạn thời gian request. Nó
+		// nằm ở đây, trước khi group bên dưới áp giới hạn đó, và tự mang theo
+		// requireAuth của riêng mình.
+		r.With(app.requireAuth).Get("/events", app.eventsHandler)
 
-		r.Route("/authentication", func(r chi.Router) {
-			r.Post("/register", app.registerHandler)
-			r.Put("/activate/{token}", app.activateUserHandler)
-			r.Post("/login", app.loginHandler)
-			r.Post("/logout", app.logoutHandler)
+		r.Group(func(r chi.Router) {
+			r.Use(withTimeout)
 
-			// Không nằm sau requireAuth, và đó là chủ đích: người quên mật
-			// khẩu thì đúng là người không đăng nhập được.
+			// Every write that may concern somebody else runs inside this, so
+			// the nudges it records go out once the handler is done and the
+			// transaction behind them has committed.
 			//
-			// Not behind requireAuth, deliberately: someone who forgot their
-			// password is precisely someone who cannot sign in.
-			r.Post("/forgot-password", app.forgotPasswordHandler)
-			r.Post("/reset-password", app.resetPasswordHandler)
-		})
+			// Mọi lệnh ghi có thể liên quan tới người khác đều chạy bên trong
+			// đây, nên các cú huých nó ghi lại được gửi đi sau khi handler xong
+			// và transaction phía sau đã commit.
+			r.Use(app.withEvents)
 
-		r.Route("/posts", func(r chi.Router) {
-			r.Use(app.requireAuth)
+			r.Get("/health", app.healthCheckHandler)
 
-			r.Post("/", app.createPostHandler)
-			r.Route("/{postID}", func(r chi.Router) {
-				r.Use(app.postContextMiddileware)
+			// Relative to /v1/swagger/index.html, so it resolves to
+			// /v1/swagger/doc.json on whatever host and port serves the page.
+			r.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
 
-				r.Get("/", app.getPostHandler)
-				r.Get("/image/{imageName}", app.servePostImageHandler)
-				r.Post("/comment", app.createCommentHandler)
-				r.Get("/comments/{commentID}/replies", app.listRepliesHandler)
-				r.Put("/like", app.likeHandler)
-				r.Delete("/like", app.unlikeHandler)
-				r.Put("/save", app.saveHandler)
-				r.Delete("/save", app.unsaveHandler)
-				r.Put("/repost", app.repostHandler)
-				r.Delete("/repost", app.unrepostHandler)
-				r.Patch("/", app.updatePostHandler)
-				r.Delete("/", app.deletePostHandler)
-			})
-		})
-		r.Route("/notifications", func(r chi.Router) {
-			r.Use(app.requireAuth)
+			// Outside requireAuth so an <img> loads on its own. See
+			// serveAvatarHandler.
+			//
+			// Nằm ngoài requireAuth để một thẻ <img> tự tải được. Xem
+			// serveAvatarHandler.
+			r.Get("/uploads/avatars/{name}", app.serveAvatarHandler)
 
-			r.Get("/", app.listNotificationsHandler)
-			r.Get("/unread-count", app.unreadNotificationsHandler)
-			r.Put("/read", app.readAllNotificationsHandler)
-			r.Put("/{notificationID}/read", app.readNotificationHandler)
-		})
+			r.Route("/authentication", func(r chi.Router) {
+				r.Post("/register", app.registerHandler)
+				r.Put("/activate/{token}", app.activateUserHandler)
+				r.Post("/login", app.loginHandler)
+				r.Post("/logout", app.logoutHandler)
 
-		r.Route("/users", func(r chi.Router) {
-			r.Use(app.requireAuth)
-			r.Route("/{userID}", func(r chi.Router) {
-				r.Use(app.userContextMiddleware)
-				// Chỉ nhóm này. Nhóm /friend-ship/{userID} bên dưới cố tình
-				// không có, vì lệnh gỡ chặn nằm ở đó.
+				// Không nằm sau requireAuth, và đó là chủ đích: người quên mật
+				// khẩu thì đúng là người không đăng nhập được.
 				//
-				// This group only. The /friend-ship/{userID} group below
-				// deliberately has none, because unblocking lives there.
-				r.Use(app.requireNotBlockedUser)
-
-				r.Get("/", app.getUserHandler)
-				r.Get("/posts", app.listUserPostsHandler)
-				r.Get("/reposts", app.listUserRepostsHandler)
-				r.Get("/followers", app.listFollowersOfUserHandler)
-				r.Get("/following", app.listFollowingOfUserHandler)
+				// Not behind requireAuth, deliberately: someone who forgot their
+				// password is precisely someone who cannot sign in.
+				r.Post("/forgot-password", app.forgotPasswordHandler)
+				r.Post("/reset-password", app.resetPasswordHandler)
 			})
-			r.Group(func(r chi.Router) {
-				r.Get("/me", app.getCurrentUserHandler)
-				r.Patch("/me", app.updateProfileHandler)
-				r.Put("/me/password", app.changePasswordHandler)
-				r.Post("/me/avatar", app.uploadAvatarHandler)
-				r.Delete("/me/avatar", app.deleteAvatarHandler)
-				r.Get("/me/saved", app.listSavedHandler)
-				r.Get("/feed", app.getFeedHandler)
-				r.Get("/search", app.searchUsersHandler)
-				r.Get("/mentionable", app.listMentionableHandler)
+
+			r.Route("/posts", func(r chi.Router) {
+				r.Use(app.requireAuth)
+
+				r.Post("/", app.createPostHandler)
+				r.Route("/{postID}", func(r chi.Router) {
+					r.Use(app.postContextMiddileware)
+
+					r.Get("/", app.getPostHandler)
+					r.Get("/image/{imageName}", app.servePostImageHandler)
+					r.Post("/comment", app.createCommentHandler)
+					r.Get("/comments/{commentID}/replies", app.listRepliesHandler)
+					r.Patch("/comments/{commentID}", app.updateCommentHandler)
+					r.Delete("/comments/{commentID}", app.deleteCommentHandler)
+					r.Put("/like", app.likeHandler)
+					r.Delete("/like", app.unlikeHandler)
+					r.Put("/save", app.saveHandler)
+					r.Delete("/save", app.unsaveHandler)
+					r.Put("/repost", app.repostHandler)
+					r.Delete("/repost", app.unrepostHandler)
+					r.Patch("/", app.updatePostHandler)
+					r.Delete("/", app.deletePostHandler)
+				})
 			})
-		})
+			r.Route("/notifications", func(r chi.Router) {
+				r.Use(app.requireAuth)
 
-		// The {userID} below is always the target of the action
-		r.Route("/friend-ship", func(r chi.Router) {
-			r.Use(app.requireAuth)
+				r.Get("/", app.listNotificationsHandler)
+				r.Get("/unread-count", app.unreadNotificationsHandler)
+				r.Put("/read", app.readAllNotificationsHandler)
+				r.Put("/{notificationID}/read", app.readNotificationHandler)
+			})
 
-			r.Get("/followers", app.listFollowersHandler)
-			r.Get("/following", app.listFollowingHandler)
-			r.Get("/blocking", app.listBlockingHandler)
-			r.Get("/close-friends", app.listCloseFriendsHandler)
+			r.Route("/users", func(r chi.Router) {
+				r.Use(app.requireAuth)
+				r.Route("/{userID}", func(r chi.Router) {
+					r.Use(app.userContextMiddleware)
+					// Chỉ nhóm này. Nhóm /friend-ship/{userID} bên dưới cố tình
+					// không có, vì lệnh gỡ chặn nằm ở đó.
+					//
+					// This group only. The /friend-ship/{userID} group below
+					// deliberately has none, because unblocking lives there.
+					r.Use(app.requireNotBlockedUser)
 
-			r.Route("/{userID}", func(r chi.Router) {
-				r.Use(app.userContextMiddleware)
+					r.Get("/", app.getUserHandler)
+					r.Get("/posts", app.listUserPostsHandler)
+					r.Get("/reposts", app.listUserRepostsHandler)
+					r.Get("/followers", app.listFollowersOfUserHandler)
+					r.Get("/following", app.listFollowingOfUserHandler)
+				})
+				r.Group(func(r chi.Router) {
+					r.Get("/me", app.getCurrentUserHandler)
+					r.Patch("/me", app.updateProfileHandler)
+					r.Put("/me/password", app.changePasswordHandler)
+					r.Post("/me/avatar", app.uploadAvatarHandler)
+					r.Delete("/me/avatar", app.deleteAvatarHandler)
+					r.Get("/me/saved", app.listSavedHandler)
+					r.Get("/feed", app.getFeedHandler)
+					r.Get("/search", app.searchUsersHandler)
+					r.Get("/mentionable", app.listMentionableHandler)
+				})
+			})
 
-				r.Get("/", app.friendshipStatusHandler)
+			// The {userID} below is always the target of the action
+			r.Route("/friend-ship", func(r chi.Router) {
+				r.Use(app.requireAuth)
 
-				r.Put("/follow", app.followUserHandler)
-				r.Delete("/follow", app.unfollowUserHandler)
+				r.Get("/followers", app.listFollowersHandler)
+				r.Get("/following", app.listFollowingHandler)
+				r.Get("/blocking", app.listBlockingHandler)
+				r.Get("/close-friends", app.listCloseFriendsHandler)
 
-				r.Put("/block", app.blockUserHandler)
-				r.Delete("/block", app.unblockUserHandler)
+				r.Route("/{userID}", func(r chi.Router) {
+					r.Use(app.userContextMiddleware)
 
-				r.Put("/close-friend", app.addCloseFriendHandler)
-				r.Delete("/close-friend", app.removeCloseFriendHandler)
+					r.Get("/", app.friendshipStatusHandler)
+
+					r.Put("/follow", app.followUserHandler)
+					r.Delete("/follow", app.unfollowUserHandler)
+
+					r.Put("/block", app.blockUserHandler)
+					r.Delete("/block", app.unblockUserHandler)
+
+					r.Put("/close-friend", app.addCloseFriendHandler)
+					r.Delete("/close-friend", app.removeCloseFriendHandler)
+				})
 			})
 		})
 	})
