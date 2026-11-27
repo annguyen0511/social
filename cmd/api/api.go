@@ -202,6 +202,22 @@ func (app *application) mount() *chi.Mux {
 				r.Put("/{notificationID}/read", app.readNotificationHandler)
 			})
 
+			r.Route("/conversations", func(r chi.Router) {
+				r.Use(app.requireAuth)
+
+				r.Get("/", app.listConversationsHandler)
+				r.Get("/unread-count", app.unreadConversationsHandler)
+				r.Post("/direct", app.openDirectConversationHandler)
+				r.Route("/{conversationID}", func(r chi.Router) {
+					r.Use(app.conversationContextMiddleware)
+
+					r.Get("/", app.getConversationHandler)
+					r.Get("/messages", app.listMessagesHandler)
+					r.Post("/messages", app.sendMessageHandler)
+					r.Put("/read", app.readConversationHandler)
+				})
+			})
+
 			r.Route("/users", func(r chi.Router) {
 				r.Use(app.requireAuth)
 				r.Route("/{userID}", func(r chi.Router) {

@@ -36,7 +36,7 @@ type Pending struct {
 
 type pendingEvent struct {
 	userID int64
-	kind   string
+	event  realtime.Event
 }
 
 type pendingKey struct{}
@@ -67,16 +67,16 @@ func (p *Pending) Drain() []realtime.Delivery {
 
 	out := make([]realtime.Delivery, len(p.events))
 	for i, e := range p.events {
-		out[i] = realtime.Delivery{UserID: e.userID, Event: realtime.Event{Kind: e.kind}}
+		out[i] = realtime.Delivery{UserID: e.userID, Event: e.event}
 	}
 	p.events = nil
 	return out
 }
 
-func (p *Pending) add(userID int64, kind string) {
+func (p *Pending) add(userID int64, e realtime.Event) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.events = append(p.events, pendingEvent{userID: userID, kind: kind})
+	p.events = append(p.events, pendingEvent{userID: userID, event: e})
 }
 
 func (p *Pending) mark() int {
@@ -108,7 +108,13 @@ func (p *Pending) truncate(mark int) {
 // thì nó không làm gì, và đó là thứ cho phép trình seed và các bài test gọi
 // thẳng vào store với một context trần.
 func collectEvent(ctx context.Context, userID int64, kind string) {
+	collect(ctx, userID, realtime.Event{Kind: kind})
+}
+
+// collect is collectEvent for an event that carries more than its kind.
+// collect là collectEvent cho sự kiện mang nhiều hơn loại của nó.
+func collect(ctx context.Context, userID int64, e realtime.Event) {
 	if p := pendingFrom(ctx); p != nil {
-		p.add(userID, kind)
+		p.add(userID, e)
 	}
 }

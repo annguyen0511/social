@@ -14,6 +14,8 @@ var (
 	ErrConflict = errors.New("resource conflict")
 	ErrBlocked  = errors.New("a block exists between the two users")
 
+	ErrCannotMessage = errors.New("you can only message people who follow you back")
+
 	ErrDuplicateEmail    = errors.New("a user with that email already exists")
 	ErrDuplicateUsername = errors.New("a user with that username already exists")
 
@@ -56,6 +58,16 @@ type Storage struct {
 		List(ctx context.Context, userID int64, page PaginationQuery) ([]model.Notification, int64, error)
 		UnreadCount(ctx context.Context, userID int64) (int64, error)
 		MarkRead(ctx context.Context, userID, id int64) error
+	}
+
+	Conversation interface {
+		Get(ctx context.Context, viewerID, conversationID int64) (*model.Conversation, error)
+		List(ctx context.Context, viewerID int64, page PaginationQuery) ([]model.Conversation, int64, error)
+		UnreadCount(ctx context.Context, viewerID int64) (int64, error)
+		OpenDirect(ctx context.Context, me, other int64) (id int64, created bool, err error)
+		Send(ctx context.Context, senderID int64, m *model.Message) error
+		Messages(ctx context.Context, conversationID, before, after int64, limit int) ([]model.Message, bool, error)
+		MarkRead(ctx context.Context, viewerID, conversationID, messageID int64) error
 	}
 
 	Comment interface {
@@ -112,6 +124,7 @@ func NewStorage(db *sql.DB) Storage {
 		User:         &UserStore{db},
 		Comment:      &CommentStore{db},
 		Notification: &NotificationStore{db},
+		Conversation: &ConversationStore{db},
 		Follow:       &FollowStore{db},
 		Block:        &BlockStore{db},
 		Like:         &LikeStore{db},

@@ -23,10 +23,22 @@ import "sync"
 const (
 	KindNotification = "notification"
 	KindFeed         = "feed"
+	KindMessage      = "message"
 )
 
 type Event struct {
 	Kind string `json:"kind"`
+
+	// Set only for KindMessage. The one exception to carrying nothing but the
+	// kind: without it a client would have to refetch its whole inbox on
+	// every message to learn which conversation moved. It gives nothing away
+	// — the only people sent it are members of that conversation.
+	//
+	// Chỉ có với KindMessage. Ngoại lệ duy nhất cho quy tắc không mang gì
+	// ngoài loại: thiếu nó thì mỗi tin nhắn client phải tải lại cả hộp thư
+	// chỉ để biết cuộc nào vừa có tin. Nó không làm lộ gì — người nhận duy
+	// nhất là thành viên của chính cuộc đó.
+	ConversationID int64 `json:"conversation_id,omitempty"`
 }
 
 // buffer is how many events one connection may fall behind by.

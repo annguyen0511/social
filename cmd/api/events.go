@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
@@ -28,7 +29,7 @@ const heartbeat = 25 * time.Second
 // eventsHandler godoc
 //
 //	@Summary		Stream of things that changed
-//	@Description	A Server-Sent Events stream. Each message names what changed — "notification" or "feed" — and carries nothing else; the client refetches through the ordinary endpoints, which already apply its reader's own block rules and visibility. The connection stays open and sends a comment line every 25 seconds so that proxies do not close it.
+//	@Description	A Server-Sent Events stream. Each message names what changed — "notification", "feed" or "message" — and carries nothing else except, for "message", the conversation_id it happened in; the client refetches through the ordinary endpoints, which already apply its reader's own block rules and visibility. The connection stays open and sends a comment line every 25 seconds so that proxies do not close it.
 //	@Tags			Notification
 //	@Produce		text/event-stream
 //	@Success		200
@@ -99,7 +100,11 @@ func (app *application) eventsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 
 		case e := <-events:
-			if _, err := fmt.Fprintf(w, "event: %s\ndata: {\"kind\":%q}\n\n", e.Kind, e.Kind); err != nil {
+			data, err := json.Marshal(e)
+			if err != nil {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Kind, data); err != nil {
 				return
 			}
 			if err := rc.Flush(); err != nil {
