@@ -1,10 +1,16 @@
 export ADDR=":8080"
 export DB_ADDR="postgres://<user>:<password>@localhost:5432/socialnetwork?sslmode=disable"
 
-# Mail (SendGrid). Without SENDGRID_API_KEY the activation link is only logged;
-# ENV=production refuses to start without it.
+# Mail. SMTP (Gmail with an App Password) is used when SMTP_HOST is set,
+# SendGrid when SENDGRID_API_KEY is; with neither the activation link is only
+# logged, and ENV=production refuses to start.
+export SMTP_HOST=""
+export SMTP_PORT="587"
+export SMTP_USERNAME=""
+export SMTP_PASSWORD=""
 export SENDGRID_API_KEY=""
-export MAIL_FROM_EMAIL="no-reply@example.com"
+# Empty means SMTP_USERNAME, which is the only address Gmail sends as.
+export MAIL_FROM_EMAIL=""
 export MAIL_FROM_NAME="Social Network"
 export MAIL_SANDBOX="true"
 export FRONTEND_URL="http://localhost:5173"

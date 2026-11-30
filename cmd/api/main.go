@@ -46,14 +46,22 @@ func main() {
 		env:         env.GetString("ENV", "development"),
 		uploadDir:   env.GetString("UPLOAD_DIR", "./uploads"),
 		corsOrigins: strings.Split(env.GetString("CORS_ALLOWED_ORIGINS", "http://localhost:5173"), ","),
+		trustedProxies: strings.FieldsFunc(env.GetString("TRUSTED_PROXY_CIDRS", ""), func(r rune) bool {
+			return r == ',' || r == ' '
+		}),
 		auth: authConfig{
 			secret: env.GetString("JWT_SECRET", ""),
 			issuer: env.GetString("JWT_ISSUER", "social-network"),
 			exp:    env.GetDuration("JWT_EXP", 3*24*time.Hour),
 		},
 		mail: mailConfig{
-			exp:         env.GetDuration("INVITATION_EXP", 3*24*time.Hour),
-			fromEmail:   env.GetString("MAIL_FROM_EMAIL", "no-reply@example.com"),
+			exp: env.GetDuration("INVITATION_EXP", 3*24*time.Hour),
+			// Empty by default so the SMTP username can stand in for it below:
+			// Gmail only sends as the account it signed in with.
+			//
+			// Mặc định để trống để tên đăng nhập SMTP thế chỗ ở bên dưới:
+			// Gmail chỉ gửi dưới tên tài khoản đã đăng nhập.
+			fromEmail:   env.GetString("MAIL_FROM_EMAIL", ""),
 			fromName:    env.GetString("MAIL_FROM_NAME", "Social Network"),
 			frontendURL: env.GetString("FRONTEND_URL", "http://localhost:5173"),
 			sendGrid: sendGridConfig{
@@ -64,6 +72,12 @@ func main() {
 				// Sandbox để SendGrid kiểm tra request rồi trả 200 mà không
 				// gửi đi, nên lúc dev không bao giờ làm phiền người thật.
 				sandbox: env.GetBool("MAIL_SANDBOX", true),
+			},
+			smtp: smtpConfig{
+				host:     env.GetString("SMTP_HOST", ""),
+				port:     env.GetInt("SMTP_PORT", 587),
+				username: env.GetString("SMTP_USERNAME", ""),
+				password: env.GetString("SMTP_PASSWORD", ""),
 			},
 		},
 	}
@@ -100,8 +114,22 @@ func main() {
 	authenticator := auth.NewJWT(cfg.auth.secret, cfg.auth.issuer, cfg.auth.exp)
 
 	// mailer
+	if cfg.mail.fromEmail == "" {
+		cfg.mail.fromEmail = cfg.mail.smtp.username
+	}
+	if cfg.mail.fromEmail == "" {
+		cfg.mail.fromEmail = "no-reply@example.com"
+	}
+
 	var mailClient mailer.Client
 	switch {
+	case cfg.mail.smtp.host != "":
+		if cfg.mail.smtp.username == "" || cfg.mail.smtp.password == "" {
+			logger.Fatal("SMTP_HOST is set but SMTP_USERNAME or SMTP_PASSWORD is missing")
+		}
+		mailClient = mailer.NewSMTP(cfg.mail.smtp.host, cfg.mail.smtp.port, cfg.mail.smtp.username,
+			cfg.mail.smtp.password, cfg.mail.fromEmail, cfg.mail.fromName)
+		logger.Infow("mailer ready", "provider", "smtp", "host", cfg.mail.smtp.host, "from", cfg.mail.fromEmail)
 	case cfg.mail.sendGrid.apiKey != "":
 		mailClient = mailer.NewSendGrid(cfg.mail.sendGrid.apiKey, cfg.mail.fromEmail, cfg.mail.fromName, cfg.mail.sendGrid.sandbox)
 		logger.Infow("mailer ready", "provider", "sendgrid", "sandbox", cfg.mail.sendGrid.sandbox)
@@ -111,10 +139,10 @@ func main() {
 		//
 		// Thà không khởi động được còn hơn nhận đăng ký rồi thư kích hoạt
 		// lặng lẽ không đi đâu cả.
-		logger.Fatal("SENDGRID_API_KEY is required when ENV=production")
+		logger.Fatal("a mailer is required when ENV=production: set SMTP_HOST (with SMTP_USERNAME and SMTP_PASSWORD) or SENDGRID_API_KEY")
 	default:
 		mailClient = mailer.NewLog(logger.Infow)
-		logger.Warnw("SENDGRID_API_KEY not set, activation links will only be logged")
+		logger.Warnw("no mailer configured, activation links will only be logged")
 	}
 
 	// avatar storage

@@ -35,7 +35,14 @@ type config struct {
 	env      string
 	apiURL   string
 	mail     mailConfig
-	auth     authConfig
+
+	// CIDRs of the reverse proxies in front of the API. Empty means none, and
+	// the TCP peer is taken as the client.
+	//
+	// Dải CIDR của các reverse proxy đứng trước API. Rỗng nghĩa là không có,
+	// và đầu bên kia của kết nối TCP được coi là client.
+	trustedProxies []string
+	auth           authConfig
 	// corsOrigins lists the browser origins allowed to call the API. The
 	// frontend runs on another port, so without this every request from it is
 	// blocked before the handler ever runs.
@@ -63,6 +70,7 @@ type mailConfig struct {
 	fromEmail string
 	fromName  string
 	sendGrid  sendGridConfig
+	smtp      smtpConfig
 	// frontendURL is where the activation link points. The API endpoint is a
 	// PUT, which a mail client cannot follow, so the link goes to a page that
 	// calls it.
@@ -78,6 +86,15 @@ type sendGridConfig struct {
 	sandbox bool
 }
 
+// smtpConfig is for Gmail with an app password, or any SMTP server with TLS.
+// smtpConfig dành cho Gmail với app password, hoặc bất kỳ server SMTP nào có TLS.
+type smtpConfig struct {
+	host     string
+	port     int
+	username string
+	password string
+}
+
 type dbConfig struct {
 	addr         string
 	maxOpenConns int
@@ -89,7 +106,37 @@ func (app *application) mount() *chi.Mux {
 	r := chi.NewRouter()
 	// A good base middleware stack
 	r.Use(middleware.RequestID)
-	r.Use(middleware.ClientIPFromRemoteAddr) // pick one ClientIPFrom* based on your infra, see below
+
+	// Behind a reverse proxy the connection always comes from the proxy, so
+	// the real address has to be read from X-Forwarded-For — but only when
+	// the hop that wrote it is one of ours. Trusting the header from anyone
+	// would let a client claim to be any address it likes.
+	//
+	// Đứng sau reverse proxy thì kết nối luôn tới từ proxy, nên địa chỉ thật
+	// phải đọc từ X-Forwarded-For — nhưng chỉ khi chặng ghi ra nó là của mình.
+	// Tin header đó từ bất kỳ ai thì client muốn nhận là địa chỉ nào cũng được.
+	if len(app.config.trustedProxies) > 0 {
+		r.Use(middleware.ClientIPFromXFF(app.config.trustedProxies...))
+	} else {
+		r.Use(middleware.ClientIPFromRemoteAddr)
+	}
+
+	// The ClientIP middleware only stores the address in the context, while
+	// middleware.Logger prints r.RemoteAddr — which behind Caddy is always
+	// Caddy. Copying the resolved address across is what makes the log name
+	// the person who made the request.
+	//
+	// Middleware ClientIP chỉ cất địa chỉ vào context, còn middleware.Logger
+	// lại in r.RemoteAddr — mà đứng sau Caddy thì đó luôn là Caddy. Chép địa
+	// chỉ đã xác định sang là thứ khiến log ghi đúng người đã gửi request.
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if ip := middleware.GetClientIP(r.Context()); ip != "" {
+				r.RemoteAddr = ip
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 
