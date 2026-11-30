@@ -15,21 +15,35 @@ import (
 //
 // A stream can sit silent for hours, and anything between the browser and
 // here — cloudflared, a load balancer, a phone's carrier NAT — will close an
-// idle connection without telling either side. A comment line every 25
-// seconds is below every common idle limit and costs two bytes.
+// idle connection without telling either side. A beat every 25 seconds is
+// below every common idle limit.
+//
+// It is a named event rather than a comment line, because it does a second
+// job: it is how the client knows the stream is really arriving. Comments
+// never reach JavaScript, so a stream held back whole by a proxy — which is
+// exactly what a Cloudflare quick tunnel does — looks from the page like a
+// stream that is simply quiet. With a ping the page can tell the two apart
+// and fall back to asking.
 //
 // heartbeat giữ cho kết nối không bị nhầm là đã chết.
 //
 // Một stream có thể im lặng hàng giờ, mà bất cứ thứ gì nằm giữa trình duyệt
 // và đây — cloudflared, một bộ cân bằng tải, NAT của nhà mạng — đều sẽ đóng
-// một kết nối nhàn rỗi mà không báo cho bên nào cả. Một dòng chú thích mỗi
-// 25 giây thì thấp hơn mọi ngưỡng nhàn rỗi thường gặp và tốn hai byte.
+// một kết nối nhàn rỗi mà không báo cho bên nào cả. Một nhịp mỗi 25 giây thì
+// thấp hơn mọi ngưỡng nhàn rỗi thường gặp.
+//
+// Nó là một sự kiện có tên chứ không phải dòng chú thích, vì nó làm thêm việc
+// thứ hai: đó là cách client biết luồng có thật sự tới nơi hay không. Dòng chú
+// thích không bao giờ tới được JavaScript, nên một luồng bị proxy giữ lại cả
+// khối — đúng thứ mà Quick Tunnel của Cloudflare làm — nhìn từ trang web
+// giống hệt một luồng chỉ đang im lặng. Có ping thì trang phân biệt được hai
+// trường hợp và chuyển sang tự hỏi.
 const heartbeat = 25 * time.Second
 
 // eventsHandler godoc
 //
 //	@Summary		Stream of things that changed
-//	@Description	A Server-Sent Events stream. Each message names what changed — "notification", "feed" or "message" — and carries nothing else except, for "message", the conversation_id it happened in; the client refetches through the ordinary endpoints, which already apply its reader's own block rules and visibility. The connection stays open and sends a comment line every 25 seconds so that proxies do not close it.
+//	@Description	A Server-Sent Events stream. Each message names what changed — "notification", "feed" or "message" — and carries nothing else except, for "message", the conversation_id it happened in; the client refetches through the ordinary endpoints, which already apply its reader's own block rules and visibility. It opens with a "ready" event and sends a "ping" event every 25 seconds, which keeps proxies from closing it and lets the client tell a live stream from one a proxy is holding back.
 //	@Tags			Notification
 //	@Produce		text/event-stream
 //	@Success		200
@@ -55,7 +69,13 @@ func (app *application) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	// no-transform tells a proxy it may not rewrite the body — compress it,
+	// say — which is the thing that makes one hold the stream back to work
+	// on it whole.
+	//
+	// no-transform bảo proxy không được viết lại thân response — chẳng hạn
+	// nén nó — mà đó chính là thứ khiến proxy giữ luồng lại để xử lý cả khối.
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("Connection", "keep-alive")
 
 	// Tells nginx and cloudflared not to hold the body back waiting for
@@ -70,14 +90,16 @@ func (app *application) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	events, unsubscribe := app.hub.Subscribe(authUser(r).ID)
 	defer unsubscribe()
 
-	// An opening comment so the browser sees headers and a first byte at
-	// once. EventSource does not fire onopen until something arrives, and a
-	// proxy may not forward the headers alone.
+	// An opening event so the browser gets a first byte at once, and the page
+	// learns straight away that the stream is getting through. onopen is no
+	// proof of that: it fires on the headers, which a buffering proxy passes
+	// on while keeping the body.
 	//
-	// Một dòng chú thích mở đầu để trình duyệt nhận được header và byte đầu
-	// tiên cùng lúc. EventSource không bắn onopen cho tới khi có gì đó tới
-	// nơi, mà một proxy có thể không chuyển tiếp mỗi phần header.
-	if _, err := fmt.Fprint(w, ": open\n\n"); err != nil {
+	// Một sự kiện mở đầu để trình duyệt nhận được byte đầu tiên ngay, và
+	// trang biết luôn là luồng đang đi tới nơi. onopen không chứng minh được
+	// điều đó: nó bắn khi có header, mà một proxy gom bộ đệm vẫn chuyển header
+	// đi trong khi giữ lại phần thân.
+	if _, err := fmt.Fprint(w, "event: ready\ndata: {}\n\n"); err != nil {
 		return
 	}
 	if err := rc.Flush(); err != nil {
@@ -112,7 +134,7 @@ func (app *application) eventsHandler(w http.ResponseWriter, r *http.Request) {
 			}
 
 		case <-ticker.C:
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+			if _, err := fmt.Fprint(w, "event: ping\ndata: {}\n\n"); err != nil {
 				return
 			}
 			if err := rc.Flush(); err != nil {
