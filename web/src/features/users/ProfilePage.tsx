@@ -12,6 +12,7 @@ import { NewPostButton } from '../posts/NewPostButton'
 import { useSettings } from '../settings/SettingsProvider'
 import { PostList } from '../posts/PostList'
 import { FollowListDialog, type FollowListKind } from './FollowListDialog'
+import { MessageButton } from '../messages/MessageButton'
 import { FollowButton } from './FollowButton'
 import { UserAvatar } from './UserAvatar'
 
@@ -238,6 +239,8 @@ export function ProfilePage() {
           {!isSelf && friendship.isSuccess && (
             <div className="mt-4 flex flex-wrap gap-2">
               <FollowButton userID={id} isFollowing={friendship.data.is_following} />
+
+              {!friendship.data.is_blocking && <MessageButton userID={id} />}
 
               <RelationButton
                 userID={id}

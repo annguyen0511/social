@@ -12,6 +12,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from 'cn'
 import type { User } from '../../api/types'
+import { useUnreadMessages } from '../messages/useUnreadMessages'
 import { useUnreadCount } from '../notifications/useUnreadCount'
 import { useComposer } from '../posts/ComposerProvider'
 import { useSettings } from '../settings/SettingsProvider'
@@ -33,7 +34,7 @@ type NavItem = {
 const items: NavItem[] = [
   { label: 'Trang chủ', icon: House, to: '/' },
   { label: 'Khám phá', icon: Compass },
-  { label: 'Tin nhắn', icon: MessageCircle },
+  { label: 'Tin nhắn', icon: MessageCircle, to: '/messages' },
   { label: 'Thông báo', icon: Heart, to: '/notifications' },
 ]
 
@@ -62,7 +63,19 @@ export function AppSidebar({
 }) {
   const openComposer = useComposer()
   const openSettings = useSettings()
-  const unread = useUnreadCount()
+  const unreadNotifications = useUnreadCount()
+  const unreadMessages = useUnreadMessages()
+
+  // Con số trên từng mục, theo đích của nó. Tin nhắn đếm số cuộc chưa đọc,
+  // thông báo đếm số dòng — hai thứ khác nhau, mỗi bên tự hỏi server.
+  //
+  // The number on each item, by where it leads. Messages count unread
+  // conversations, notifications count rows — two different things, each
+  // asked of the server on its own.
+  const badges: Record<string, number> = {
+    '/messages': unreadMessages.data?.count ?? 0,
+    '/notifications': unreadNotifications.data?.count ?? 0,
+  }
 
   return (
     // The rail widens on hover, and on focus-within as well so that reaching
@@ -219,7 +232,12 @@ export function AppSidebar({
             <NavLink
               key={label}
               to={to}
-              end
+              // Chỉ trang chủ cần khớp chính xác. /messages phải vẫn sáng khi
+              // đang mở /messages/12.
+              //
+              // Only home needs an exact match. /messages has to stay lit
+              // while /messages/12 is open.
+              end={to === '/'}
               className={({ isActive }) => cn(row, 'hover:bg-muted', isActive && 'bg-muted font-semibold')}
             >
               <span className="relative grid size-6 shrink-0 place-items-center">
@@ -239,9 +257,9 @@ export function AppSidebar({
                     99+ because a pill that grows with the number would shove
                     the icon column sideways, and past that point the exact
                     figure says nothing more. */}
-                {to === '/notifications' && (unread.data?.count ?? 0) > 0 && (
+                {(badges[to] ?? 0) > 0 && (
                   <span className="absolute -top-1 -right-2 grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-white">
-                    {unread.data!.count > 99 ? '99+' : unread.data!.count}
+                    {badges[to] > 99 ? '99+' : badges[to]}
                   </span>
                 )}
               </span>

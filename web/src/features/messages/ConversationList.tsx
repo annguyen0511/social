@@ -1,0 +1,160 @@
+import { Link } from 'react-router-dom'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { MessageCircle } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { cn } from 'cn'
+import { get } from '../../api/client'
+import type { Conversation, Pagination, User } from '../../api/types'
+import { formatDateTime } from '../../lib/format'
+import { FALLBACK_POLL_MS } from '../notifications/useUnreadCount'
+import { useRealtime } from '../realtime/RealtimeProvider'
+import { UserAvatar } from '../users/UserAvatar'
+import { conversationTitle } from './cache'
+
+const PAGE_SIZE = 20
+
+/**
+ * The inbox, most recently active first.
+ *
+ * It is never edited locally. Every change to it — a message in, a message
+ * out, a chat read in another tab — arrives as a nudge on the event stream,
+ * and the provider invalidates this list on each one. Patching rows by hand
+ * here as well would be a second copy of the server's ordering rules.
+ *
+ * Hộp thư, cuộc có hoạt động gần nhất lên trước.
+ *
+ * Nó không bao giờ bị sửa tại chỗ. Mọi thay đổi — tin tới, tin đi, một cuộc
+ * được đọc ở tab khác — đều tới dưới dạng một cú huých trên luồng sự kiện, và
+ * provider huỷ hiệu lực danh sách này mỗi lần như vậy. Tự vá từng dòng ở đây
+ * nữa sẽ là bản sao thứ hai của luật sắp xếp trên server.
+ */
+export function ConversationList({ activeID }: { activeID?: number }) {
+  const { live } = useRealtime()
+  const me = useQuery({
+    queryKey: ['users', 'me'],
+    queryFn: ({ signal }) => get<User>('/v1/users/me', signal),
+  })
+
+  const list = useInfiniteQuery({
+    queryKey: ['conversations', 'list'],
+    queryFn: ({ pageParam, signal }) =>
+      get<Pagination<Conversation>>(`/v1/conversations?page=${pageParam}&page_size=${PAGE_SIZE}`, signal),
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.page < last.total_pages ? last.page + 1 : undefined),
+    // Chỉ tự hỏi khi luồng sự kiện không tới nơi; khi nó sống thì nó đã
+    // huỷ hiệu lực danh sách này mỗi lần có thay đổi.
+    // Only asks on its own when the stream is not getting through; when it
+    // is live it already invalidates this list on every change.
+    refetchInterval: live ? false : FALLBACK_POLL_MS,
+  })
+
+  const items = list.data?.pages.flatMap((page) => page.items) ?? []
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <h1 className="px-4 pt-4 pb-3 text-xl font-semibold">Tin nhắn</h1>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        {list.isPending ? (
+          <ul className="space-y-1">
+            {[0, 1, 2, 3].map((n) => (
+              <li key={n} className="flex items-center gap-3 p-2">
+                <Skeleton className="size-11 rounded-full" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-32" />
+                  <Skeleton className="h-3 w-48" />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : list.isError ? (
+          <p className="p-2 text-sm text-destructive">{list.error.message}</p>
+        ) : items.length === 0 ? (
+          <div className="p-6 text-center">
+            <MessageCircle className="mx-auto mb-3 size-10 text-muted-foreground" strokeWidth={1.25} />
+            <p className="font-medium">Chưa có cuộc trò chuyện nào</p>
+            <p className="text-sm text-muted-foreground">
+              Mở trang cá nhân của một người theo dõi bạn và bấm "Nhắn tin".
+            </p>
+          </div>
+        ) : (
+          <>
+            <ul className="space-y-1">
+              {items.map((c) => (
+                <Row key={c.id} conversation={c} active={c.id === activeID} meID={me.data?.id} />
+              ))}
+            </ul>
+
+            {list.hasNextPage && (
+              <div className="mt-2 flex justify-center">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void list.fetchNextPage()}
+                  disabled={list.isFetchingNextPage}
+                >
+                  {list.isFetchingNextPage ? 'Đang tải' : 'Xem thêm'}
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Row({ conversation: c, active, meID }: { conversation: Conversation; active: boolean; meID?: number }) {
+  const unread = c.unread_count > 0
+  const last = c.last_message
+
+  // "Bạn: " trước tin của chính mình. Thiếu nó thì nhìn hộp thư không biết
+  // ai đang chờ ai trả lời.
+  //
+  // "Bạn: " before your own message. Without it the inbox cannot say who is
+  // waiting on whom for an answer.
+  const preview = last
+    ? `${last.sender && last.sender.id === meID ? 'Bạn: ' : ''}${last.content}`
+    : 'Chưa có tin nhắn'
+
+  return (
+    <li>
+      <Link
+        to={`/messages/${c.id}`}
+        aria-current={active ? 'page' : undefined}
+        className={cn(
+          'flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-muted/60',
+          active && 'bg-muted',
+        )}
+      >
+        {c.peer ? (
+          <UserAvatar user={c.peer} className="size-11 shrink-0" />
+        ) : (
+          <span className="grid size-11 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+            ?
+          </span>
+        )}
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <p className={cn('truncate text-sm', unread ? 'font-semibold' : 'font-medium')}>
+              {conversationTitle(c)}
+            </p>
+            <time className="shrink-0 text-xs text-muted-foreground">{formatDateTime(c.activity_at)}</time>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <p className={cn('truncate text-sm', unread ? 'text-foreground' : 'text-muted-foreground')}>
+              {preview}
+            </p>
+            {unread && (
+              <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground">
+                {c.unread_count > 99 ? '99+' : c.unread_count}
+              </span>
+            )}
+          </div>
+        </div>
+      </Link>
+    </li>
+  )
+}

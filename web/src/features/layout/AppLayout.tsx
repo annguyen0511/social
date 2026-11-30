@@ -72,9 +72,19 @@ export function AppLayout() {
           {/* Chừa đúng bề rộng của thanh bên. Thanh bên dùng position: fixed nên
               nó không tự đẩy nội dung sang.
 
+              Một trang tự gắn data-fill — trang tin nhắn — thì khung này
+              khoá đúng bằng chiều cao màn hình để trang đó tự cuộn bên
+              trong. Mọi trang khác vẫn cuộn cả cửa sổ như cũ, nên
+              window.scrollTo ở feed vẫn chạy.
+
               Leaves exactly the rail's width. The rail is position: fixed, so it
-              does not push the content across on its own. */}
-          <div className="pl-16">
+              does not push the content across on its own.
+
+              A page that marks itself data-fill — the messages page — gets
+              this frame locked to exactly the screen's height so it can
+              scroll inside itself. Every other page still scrolls the window
+              as before, so the feed's window.scrollTo keeps working. */}
+          <div className="flex min-h-dvh flex-col pl-16 has-[[data-fill]]:h-dvh">
             <header className="sticky top-0 z-20 border-b border-border bg-background/80 backdrop-blur">
               <div className="mx-auto max-w-2xl px-6 py-3">
                 <UserSearch />

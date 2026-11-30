@@ -7,7 +7,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { get, put } from '../../api/client'
 import type { Notification, NotificationKind, Pagination } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
+import { useRealtime } from '../realtime/RealtimeProvider'
 import { UserAvatar } from '../users/UserAvatar'
+import { FALLBACK_POLL_MS } from './useUnreadCount'
 import { cn } from 'cn'
 
 const PAGE_SIZE = 20
@@ -45,6 +47,7 @@ const shapes: Record<NotificationKind, { icon: typeof Heart; verb: string }> = {
  */
 export function NotificationsPage() {
   const queryClient = useQueryClient()
+  const { live } = useRealtime()
 
   const list = useInfiniteQuery({
     queryKey: ['notifications', 'list'],
@@ -56,6 +59,11 @@ export function NotificationsPage() {
     initialPageParam: 1,
     getNextPageParam: (last) =>
       last.page < last.total_pages ? last.page + 1 : undefined,
+    // Khi luồng sự kiện không tới nơi, trang đang mở phải tự hỏi thì thông
+    // báo mới mới hiện ra.
+    // When the event stream is not getting through, the open page has to
+    // ask on its own for new notifications to appear.
+    refetchInterval: live ? false : FALLBACK_POLL_MS,
   })
 
   const markRead = useMutation({

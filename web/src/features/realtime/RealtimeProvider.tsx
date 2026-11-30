@@ -1,7 +1,31 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { catchUp } from '../messages/cache'
 
 const BASE = import.meta.env.VITE_API_URL ?? ''
+
+// Server gửi ping mỗi 25 giây. Quá 40 giây không nghe thấy gì — kể cả ping —
+// thì luồng coi như không tới nơi, dù EventSource vẫn báo là đang mở.
+//
+// The server pings every 25 seconds. Forty seconds without hearing anything,
+// ping included, and the stream counts as not getting through, whatever
+// EventSource says about being open.
+const STALL_MS = 40_000
+
+/**
+ * How often to ask, depending on whether the stream is getting through.
+ *
+ * Live, the stream is what moves things and asking is only a safety net, so
+ * the slow figure is used. Not live, asking is the only way anything moves,
+ * so the fast one is.
+ *
+ * Hỏi lại bao lâu một lần, tuỳ luồng sự kiện có đang tới nơi không.
+ *
+ * Khi luồng sống, chính nó làm mọi thứ chuyển động và việc hỏi chỉ là lưới
+ * đỡ, nên dùng con số chậm. Khi không, hỏi là cách duy nhất để có gì đó đổi,
+ * nên dùng con số nhanh.
+ */
+export const pollEvery = (live: boolean, slow: number, fast: number) => (live ? slow : fast)
 
 type Realtime = {
   // Số lần feed được báo là có bài mới kể từ lần người dùng xem lại gần
@@ -13,9 +37,20 @@ type Realtime = {
   // "3 new posts" instead of just "something is new".
   newPosts: number
   clearNewPosts: () => void
+
+  // Luồng sự kiện có thật sự đang tới nơi không. false cho tới khi nghe
+  // được sự kiện đầu tiên, và lại về false khi im quá STALL_MS.
+  //
+  // Whether the event stream is actually getting through. false until the
+  // first event is heard, and false again after STALL_MS of silence.
+  live: boolean
 }
 
-export const RealtimeContext = createContext<Realtime>({ newPosts: 0, clearNewPosts: () => {} })
+export const RealtimeContext = createContext<Realtime>({
+  newPosts: 0,
+  clearNewPosts: () => {},
+  live: false,
+})
 
 export const useRealtime = () => useContext(RealtimeContext)
 
@@ -45,8 +80,23 @@ export const useRealtime = () => useContext(RealtimeContext)
 export function RealtimeProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   const [newPosts, setNewPosts] = useState(0)
+  const [live, setLive] = useState(false)
+  const stall = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   useEffect(() => {
+    // Mọi sự kiện, ping cũng vậy, là bằng chứng luồng đang tới nơi. onopen
+    // thì không: nó bắn khi có header, mà Quick Tunnel của Cloudflare chuyển
+    // header đi rồi giữ phần thân lại mãi.
+    //
+    // Every event, a ping included, is proof the stream is arriving. onopen
+    // is not: it fires on the headers, and a Cloudflare quick tunnel passes
+    // those on and then holds the body back for good.
+    const heard = () => {
+      setLive(true)
+      clearTimeout(stall.current)
+      stall.current = setTimeout(() => setLive(false), STALL_MS)
+    }
+
     // withCredentials để cookie phiên đi kèm. Cùng origin thì vốn đã gửi,
     // nhưng khi API nằm ở subdomain khác thì thiếu nó là stream nhận 401.
     //
@@ -55,7 +105,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // would get a 401 without this.
     const source = new EventSource(`${BASE}/v1/events`, { withCredentials: true })
 
+    source.addEventListener('ready', heard)
+    source.addEventListener('ping', heard)
+
     source.addEventListener('notification', () => {
+      heard()
       // Chỉ huỷ hiệu lực, không tự tải lại ngay: TanStack Query sẽ tải lại
       // những truy vấn đang được dùng trên màn hình và bỏ qua phần còn lại.
       //
@@ -65,6 +119,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     })
 
     source.addEventListener('feed', () => {
+      heard()
       // Cố tình KHÔNG huỷ hiệu lực feed. Chèn bài mới vào một danh sách
       // người ta đang cuộn sẽ đẩy nội dung trôi đi dưới ngón tay họ — thứ
       // đang đọc dở bỗng nhảy xuống. Đếm lại rồi để họ tự bấm khi sẵn sàng.
@@ -76,6 +131,27 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       setNewPosts((n) => n + 1)
     })
 
+    source.addEventListener('message', (event) => {
+      heard()
+      // Hộp thư, huy hiệu và phần đầu khung chat đều nằm dưới
+      // ['conversations'], nên một lần huỷ hiệu lực là đủ cho cả ba. Riêng
+      // luồng tin thì chỉ lấy phần mới — xem catchUp.
+      //
+      // The inbox, the badge and the chat header all live under
+      // ['conversations'], so one invalidation covers the three. The thread
+      // itself only fetches what is new — see catchUp.
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+
+      const { conversation_id } = JSON.parse(event.data) as { conversation_id?: number }
+      if (conversation_id) {
+        // Hỏng thì thôi: lần huých sau, hoặc lần tải lại khi quay về tab,
+        // sẽ bù vào.
+        // A failure is let go: the next nudge, or the refetch on returning
+        // to the tab, makes up for it.
+        catchUp(queryClient, conversation_id).catch(() => {})
+      }
+    })
+
     // Không cần xử lý onerror: EventSource tự kết nối lại. Chỉ khi server
     // trả lỗi rõ ràng, ví dụ 401, nó mới đóng hẳn — và lúc đó AppLayout đã
     // phát hiện phiên chết qua truy vấn của chính nó rồi.
@@ -83,11 +159,14 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // No onerror handling needed: EventSource reconnects on its own. It
     // only gives up on an outright refusal such as a 401 — and by then
     // AppLayout has already spotted the dead session through its own query.
-    return () => source.close()
+    return () => {
+      source.close()
+      clearTimeout(stall.current)
+    }
   }, [queryClient])
 
   return (
-    <RealtimeContext.Provider value={{ newPosts, clearNewPosts: () => setNewPosts(0) }}>
+    <RealtimeContext.Provider value={{ newPosts, clearNewPosts: () => setNewPosts(0), live }}>
       {children}
     </RealtimeContext.Provider>
   )

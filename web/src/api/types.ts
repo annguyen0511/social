@@ -287,3 +287,45 @@ export type Notification = {
   read_at: string | null
   created_at: string
 }
+
+// Một cuộc trò chuyện như hộp thư và phần đầu khung chat hiển thị.
+// peer là null với nhóm, và cả khi người còn lại đã xoá tài khoản.
+//
+// A conversation as the inbox and the top of a chat show it. peer is null
+// for a group, and also once the other person has deleted their account.
+export type Conversation = {
+  id: number
+  type: 'direct' | 'group'
+  name: string
+  peer: User | null
+  last_message: Message | null
+  last_read_message_id: number
+  // Dừng đếm ở 100; giao diện hiện "99+".
+  // Stops counting at 100; the interface shows "99+".
+  unread_count: number
+  can_message: boolean
+  activity_at: string
+  created_at: string
+}
+
+export type Message = {
+  id: number
+  conversation_id: number
+  // null khi tài khoản người gửi đã bị xoá.
+  // null once the sender's account has been deleted.
+  sender: User | null
+  type: 'text' | 'system'
+  content: string
+  client_message_id: string | null
+  created_at: string
+}
+
+// Phân trang theo con trỏ: mỗi trang cũ trước mới sau, has_more nói còn nữa
+// theo đúng hướng đã hỏi.
+//
+// Cursor paging: each page oldest first, has_more saying whether there is
+// more in the direction asked for.
+export type MessagePage = {
+  items: Message[]
+  has_more: boolean
+}
