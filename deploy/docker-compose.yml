@@ -1,0 +1,142 @@
+# Production: Caddy in front, one API, Postgres, and the volumes they keep.
+# Run from the repository root.
+#
+# On the server, pull the images GitHub Actions built and start them:
+#
+#   docker compose -f deploy/docker-compose.yml pull
+#   docker compose -f deploy/docker-compose.yml up -d
+#
+# On a machine with memory to spare, build them locally instead:
+#
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#
+# Settings come from deploy/.env (copy deploy/.env.example).
+#
+# Production: Caddy đứng trước, một API, Postgres, và các volume chúng giữ.
+# Chạy từ thư mục gốc của repo. Trên server thì kéo image mà GitHub Actions đã
+# build về rồi chạy (hai lệnh đầu); máy dư bộ nhớ thì build tại chỗ (lệnh
+# cuối). Cấu hình lấy từ deploy/.env (chép từ deploy/.env.example).
+
+name: social
+
+x-api: &api
+  build:
+    context: ..
+    dockerfile: deploy/api.Dockerfile
+  image: ghcr.io/annguyen0511/social-api:${IMAGE_TAG:-latest}
+  env_file: .env
+  environment:
+    ENV: production
+    DB_ADDR: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
+    # The Docker networks Caddy can be on. Only a hop from in there is
+    # believed about X-Forwarded-For.
+    #
+    # Các mạng Docker mà Caddy có thể nằm trong. Chỉ chặng tới từ trong đó
+    # mới được tin về X-Forwarded-For.
+    TRUSTED_PROXY_CIDRS: 172.16.0.0/12,192.168.0.0/16
+    # Sized for a 1 GB machine shared with Postgres and Caddy. GOMEMLIMIT
+    # makes the Go runtime collect harder as it nears the figure instead of
+    # growing until the kernel kills something; the pool stays well under
+    # Postgres's max_connections below.
+    #
+    # Tính cho máy 1 GB dùng chung với Postgres và Caddy. GOMEMLIMIT khiến
+    # runtime Go dọn rác mạnh hơn khi tới gần con số đó thay vì phình ra cho
+    # tới khi kernel giết một tiến trình nào đó; pool kết nối nằm dưới hẳn
+    # max_connections của Postgres bên dưới.
+    GOMEMLIMIT: 256MiB
+    DB_MAX_OPEN_CONNS: "10"
+    DB_MAX_IDLE_CONNS: "5"
+
+services:
+  db:
+    image: postgres:16.3
+    restart: unless-stopped
+    # Postgres's defaults assume a machine of its own. On 1 GB these keep it
+    # to a fraction of that, which is plenty for this data.
+    #
+    # Mặc định của Postgres giả định nó có cả một máy riêng. Trên 1 GB, các
+    # giá trị này giữ nó ở một phần nhỏ, vẫn dư cho lượng dữ liệu này.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=30
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    # No ports: Postgres is reachable from the other containers only, never
+    # from the internet.
+    #
+    # Không mở cổng: Postgres chỉ tới được từ các container khác, không bao
+    # giờ từ internet.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Runs to completion before the API starts, so new code never meets an old
+  # schema. A failed migration stops the release there.
+  #
+  # Chạy xong rồi API mới khởi động, để code mới không bao giờ gặp schema cũ.
+  # Migration hỏng thì bản phát hành dừng ngay tại đó.
+  migrate:
+    <<: *api
+    command: ["sh", "-c", "goose -dir /app/migrations postgres \"$$DB_ADDR\" up"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Exactly one. The realtime hub lives in this process's memory, so a second
+  # copy would never hear about events raised in the first.
+  #
+  # Đúng một bản. Hub realtime sống trong bộ nhớ của process này, nên bản thứ
+  # hai sẽ không bao giờ nghe được sự kiện sinh ra ở bản thứ nhất.
+  api:
+    <<: *api
+    restart: unless-stopped
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  caddy:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    image: ghcr.io/annguyen0511/social-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      # Certificates. Losing them means asking Let's Encrypt again, and its
+      # rate limits make doing that repeatedly a way to get locked out.
+      #
+      # Chứng chỉ. Mất chúng là phải xin lại Let's Encrypt, mà giới hạn tần
+      # suất của nó khiến xin lại nhiều lần thành cách tự khoá mình ngoài cửa.
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+
+volumes:
+  db-data:
+  uploads:
+  caddy-data:
+  caddy-config:

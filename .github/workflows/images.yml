@@ -1,0 +1,79 @@
+# Builds the two production images and pushes them to GitHub's container
+# registry on every push to main.
+#
+# They are built here rather than on the server because the server is small:
+# a 1 GB machine runs the app comfortably but runs out of memory compiling the
+# frontend and the Go binary side by side. The server only ever pulls.
+#
+# Each image is tagged twice: `latest`, which the server follows, and the
+# commit sha, so going back to an earlier release is a matter of naming it.
+#
+# Build hai image production rồi đẩy lên registry của GitHub mỗi lần push lên
+# main.
+#
+# Build ở đây chứ không build trên server vì server nhỏ: máy 1 GB chạy app
+# thoải mái nhưng hết bộ nhớ khi vừa build frontend vừa biên dịch binary Go.
+# Server chỉ việc kéo image về.
+#
+# Mỗi image được gắn hai tag: `latest`, thứ server đi theo, và mã commit, để
+# quay lại một bản cũ chỉ cần gọi đúng tên nó.
+
+name: images
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: images
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: api
+            dockerfile: deploy/api.Dockerfile
+          - name: web
+            dockerfile: deploy/web.Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/social-${{ matrix.name }}
+          tags: |
+            type=raw,value=latest
+            type=sha,format=long,prefix=
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          # amd64 only: the free Google Cloud e2-micro and most cheap VPSes
+          # are x86. An ARM server would need linux/arm64 added here.
+          #
+          # Chỉ amd64: e2-micro miễn phí của Google Cloud và phần lớn VPS
+          # giá rẻ đều là x86. Server ARM thì phải thêm linux/arm64 vào đây.
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

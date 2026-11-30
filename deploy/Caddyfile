@@ -1,0 +1,53 @@
+# SITE_ADDRESS is the domain, e.g. social.duckdns.org. Caddy gets and renews
+# the HTTPS certificate for it by itself, as long as ports 80 and 443 reach
+# this machine.
+#
+# SITE_ADDRESS là tên miền, ví dụ social.duckdns.org. Caddy tự lấy và gia hạn
+# chứng chỉ HTTPS cho nó, miễn là cổng 80 và 443 tới được máy này.
+{$SITE_ADDRESS} {
+	# Compress everything except the event stream. A compressor collects
+	# output before it emits anything, which is exactly what holds an event
+	# back — the same failure the Cloudflare quick tunnel had.
+	#
+	# Nén mọi thứ trừ luồng sự kiện. Bộ nén gom dữ liệu lại trước khi phát
+	# ra, đúng thứ giữ một sự kiện lại — cũng là lỗi mà quick tunnel của
+	# Cloudflare đã gặp.
+	@compressible not path /v1/events
+	encode @compressible zstd gzip
+
+	handle /v1/* {
+		reverse_proxy api:8080 {
+			# Pass every write on at once. Caddy already does this for
+			# text/event-stream, but saying so keeps it true if the header
+			# ever changes.
+			#
+			# Chuyển mỗi lần ghi đi ngay. Caddy vốn làm vậy với
+			# text/event-stream, nhưng ghi rõ ra để vẫn đúng nếu header đó
+			# có lúc đổi.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		root * /srv
+		route {
+			# index.html is revalidated every time, so a release reaches
+			# people on their next load. The files it points at carry a hash
+			# in their name and never change, so they can be kept a year.
+			#
+			# index.html luôn được kiểm lại, để một bản phát hành tới tay
+			# người dùng ở lần tải kế tiếp. Các file nó trỏ tới mang mã băm
+			# trong tên và không bao giờ đổi, nên giữ được cả năm.
+			header Cache-Control "no-cache"
+			header /assets/* Cache-Control "public, max-age=31536000, immutable"
+
+			# Any path that is not a file is a route of the single-page
+			# app, such as /messages/12 opened straight from a link.
+			#
+			# Đường dẫn nào không phải file thì là route của ứng dụng một
+			# trang, chẳng hạn /messages/12 được mở thẳng từ một link.
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}

@@ -1,0 +1,16 @@
+# Keeps the build context small and secrets out of it. Without this the whole
+# of web/node_modules and the local .envrc would be sent to every build.
+#
+# Giữ cho build context nhỏ và không chứa bí mật. Thiếu file này thì toàn bộ
+# web/node_modules và .envrc ở máy sẽ bị gửi vào mỗi lần build.
+.git
+.envrc
+.agents
+bin
+docs
+uploads
+web/node_modules
+web/dist
+web/tsconfig.tsbuildinfo
+deploy/.env
+deploy/backups

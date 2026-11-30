@@ -15,3 +15,7 @@ docs/
 
 # Avatar người dùng tải lên (UPLOAD_DIR)
 uploads/
+
+# Production settings and backups on the server
+deploy/.env
+deploy/backups/
