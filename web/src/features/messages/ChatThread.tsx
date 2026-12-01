@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, CornerUpLeft, ImagePlus, Loader2, RotateCw, SendHorizontal, X } from 'lucide-react'
@@ -71,7 +71,24 @@ function snippet(content: string, hasImage: boolean) {
 const displayName = (u: Pick<User, 'first_name' | 'last_name'> | null) =>
   u ? `${u.first_name} ${u.last_name}` : 'Người dùng đã bị xóa'
 
-export function ChatThread({ conversationID }: { conversationID: number }) {
+/**
+ * `onBack` and `actions` are for the quick-message box: a back button that
+ * returns to its own list instead of the inbox page, and its buttons placed
+ * in this header rather than in a second bar above it.
+ *
+ * `onBack` và `actions` dành cho khung nhắn nhanh: nút quay lại về danh sách
+ * của chính nó thay vì trang hộp thư, và các nút của nó đặt trong phần đầu
+ * này thay vì một thanh thứ hai chồng lên trên.
+ */
+export function ChatThread({
+  conversationID,
+  onBack,
+  actions,
+}: {
+  conversationID: number
+  onBack?: () => void
+  actions?: ReactNode
+}) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<Pending[]>([])
   const [panelOpen, setPanelOpen] = useState(false)
@@ -225,7 +242,12 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <Header conversation={conversation.data} onOpenPanel={() => setPanelOpen(true)} />
+      <Header
+        conversation={conversation.data}
+        onOpenPanel={() => setPanelOpen(true)}
+        onBack={onBack}
+        actions={actions}
+      />
       {conversation.data && group && (
         <GroupPanel
           conversation={conversation.data}
@@ -417,16 +439,35 @@ function useMarkRead(conversationID: number, conversation: Conversation | undefi
   }, [conversationID, conversation, newestID, visible, queryClient])
 }
 
-function Header({ conversation, onOpenPanel }: { conversation?: Conversation; onOpenPanel: () => void }) {
+function Header({
+  conversation,
+  onOpenPanel,
+  onBack,
+  actions,
+}: {
+  conversation?: Conversation
+  onOpenPanel: () => void
+  onBack?: () => void
+  actions?: ReactNode
+}) {
   return (
     <div className="flex items-center gap-3 border-b border-border px-4 py-3">
-      {/* Màn hình hẹp chỉ hiện một cột, nên cần đường quay về hộp thư.
-          A narrow screen shows one column, so it needs a way back to the inbox. */}
-      <Button asChild variant="ghost" size="icon-sm" className="md:hidden">
-        <Link to="/messages" aria-label="Quay lại hộp thư">
+      {/* Màn hình hẹp chỉ hiện một cột, nên cần đường quay về hộp thư. Khung
+          nhắn nhanh thì luôn cần, và quay về danh sách của chính nó.
+
+          A narrow screen shows one column, so it needs a way back to the
+          inbox. The quick-message box always needs one, back to its own list. */}
+      {onBack ? (
+        <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Quay lại danh sách">
           <ArrowLeft />
-        </Link>
-      </Button>
+        </Button>
+      ) : (
+        <Button asChild variant="ghost" size="icon-sm" className="md:hidden">
+          <Link to="/messages" aria-label="Quay lại hộp thư">
+            <ArrowLeft />
+          </Link>
+        </Button>
+      )}
 
       {!conversation ? (
         <>
@@ -463,6 +504,8 @@ function Header({ conversation, onOpenPanel }: { conversation?: Conversation; on
       ) : (
         <p className="text-sm font-semibold text-muted-foreground">{conversationTitle(conversation)}</p>
       )}
+
+      {actions && <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div>}
     </div>
   )
 }

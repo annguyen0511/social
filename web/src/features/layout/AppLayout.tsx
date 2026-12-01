@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, isUnauthorized, post } from '../../api/client'
 import type { User } from '../../api/types'
+import { MessageDock } from '../messages/MessageDock'
 import { disablePush, syncPush } from '../messages/push'
 import { ComposerProvider } from '../posts/ComposerProvider'
 import { RealtimeProvider } from '../realtime/RealtimeProvider'
@@ -85,6 +86,7 @@ export function AppLayout() {
         <RealtimeProvider>
         <div className="min-h-dvh">
           <AppSidebar me={me.data} onLogout={() => logout.mutate()} loggingOut={logout.isPending} />
+          <MessageDock />
 
           {/* Chừa đúng bề rộng của thanh bên. Thanh bên dùng position: fixed nên
               nó không tự đẩy nội dung sang.

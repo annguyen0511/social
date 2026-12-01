@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { MessageCircle, UsersRound } from 'lucide-react'
@@ -34,15 +34,16 @@ const PAGE_SIZE = 20
  * provider huỷ hiệu lực danh sách này mỗi lần như vậy. Tự vá từng dòng ở đây
  * nữa sẽ là bản sao thứ hai của luật sắp xếp trên server.
  */
-export function ConversationList({ activeID }: { activeID?: number }) {
+/**
+ * The inbox query, shared by the messages page and the quick-message box so
+ * both read one cache entry and one request serves them.
+ *
+ * Query của hộp thư, dùng chung cho trang tin nhắn và khung nhắn nhanh để cả
+ * hai đọc cùng một chỗ trong cache và một request phục vụ cả hai.
+ */
+export function useConversationList() {
   const { live } = useRealtime()
-  const [creating, setCreating] = useState(false)
-  const me = useQuery({
-    queryKey: ['users', 'me'],
-    queryFn: ({ signal }) => get<User>('/v1/users/me', signal),
-  })
-
-  const list = useInfiniteQuery({
+  return useInfiniteQuery({
     queryKey: ['conversations', 'list'],
     queryFn: ({ pageParam, signal }) =>
       get<Pagination<Conversation>>(`/v1/conversations?page=${pageParam}&page_size=${PAGE_SIZE}`, signal),
@@ -54,22 +55,53 @@ export function ConversationList({ activeID }: { activeID?: number }) {
     // is live it already invalidates this list on every change.
     refetchInterval: live ? false : FALLBACK_POLL_MS,
   })
+}
+
+/**
+ * `onSelect` turns each row into a button that hands back the id instead of
+ * a link, and `compact` drops the page heading — both for the quick-message
+ * box, which has its own heading and does not leave the page.
+ *
+ * `onSelect` biến mỗi dòng thành nút trả id về thay vì một link, còn
+ * `compact` bỏ tiêu đề trang — cả hai cho khung nhắn nhanh, vốn có tiêu đề
+ * riêng và không rời khỏi trang.
+ */
+export function ConversationList({
+  activeID,
+  onSelect,
+  compact = false,
+}: {
+  activeID?: number
+  onSelect?: (id: number) => void
+  compact?: boolean
+}) {
+  const [creating, setCreating] = useState(false)
+  const me = useQuery({
+    queryKey: ['users', 'me'],
+    queryFn: ({ signal }) => get<User>('/v1/users/me', signal),
+  })
+
+  const list = useConversationList()
 
   const items = list.data?.pages.flatMap((page) => page.items) ?? []
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-3">
-        <h1 className="text-xl font-semibold">Tin nhắn</h1>
-        <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
-          <UsersRound />
-          Tạo nhóm
-        </Button>
-      </div>
-      <div className="flex justify-end px-3 empty:hidden">
-        <PushButton />
-      </div>
-      <CreateGroupDialog open={creating} onOpenChange={setCreating} />
+      {!compact && (
+        <>
+          <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-3">
+            <h1 className="text-xl font-semibold">Tin nhắn</h1>
+            <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
+              <UsersRound />
+              Tạo nhóm
+            </Button>
+          </div>
+          <div className="flex justify-end px-3 empty:hidden">
+            <PushButton />
+          </div>
+          <CreateGroupDialog open={creating} onOpenChange={setCreating} />
+        </>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {list.isPending ? (
@@ -98,7 +130,13 @@ export function ConversationList({ activeID }: { activeID?: number }) {
           <>
             <ul className="space-y-1">
               {items.map((c) => (
-                <Row key={c.id} conversation={c} active={c.id === activeID} meID={me.data?.id} />
+                <Row
+                  key={c.id}
+                  conversation={c}
+                  active={c.id === activeID}
+                  meID={me.data?.id}
+                  onSelect={onSelect}
+                />
               ))}
             </ul>
 
@@ -121,7 +159,17 @@ export function ConversationList({ activeID }: { activeID?: number }) {
   )
 }
 
-function Row({ conversation: c, active, meID }: { conversation: Conversation; active: boolean; meID?: number }) {
+function Row({
+  conversation: c,
+  active,
+  meID,
+  onSelect,
+}: {
+  conversation: Conversation
+  active: boolean
+  meID?: number
+  onSelect?: (id: number) => void
+}) {
   const unread = c.unread_count > 0
   const last = c.last_message
 
@@ -149,16 +197,14 @@ function Row({ conversation: c, active, meID }: { conversation: Conversation; ac
   // A picture sent on its own has no text to quote.
   const preview = last ? `${who}${last.content || '📷 Ảnh'}` : 'Chưa có tin nhắn'
 
+  const rowClass = cn(
+    'flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-muted/60',
+    active && 'bg-muted',
+  )
+
   return (
     <li>
-      <Link
-        to={`/messages/${c.id}`}
-        aria-current={active ? 'page' : undefined}
-        className={cn(
-          'flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-muted/60',
-          active && 'bg-muted',
-        )}
-      >
+      <RowTarget id={c.id} active={active} onSelect={onSelect} className={rowClass}>
         {c.type === 'group' ? (
           <GroupAvatar className="size-11" />
         ) : c.peer ? (
@@ -190,7 +236,36 @@ function Row({ conversation: c, active, meID }: { conversation: Conversation; ac
             )}
           </div>
         </div>
-      </Link>
+      </RowTarget>
     </li>
+  )
+}
+
+// Một link tới trang tin nhắn, hoặc một nút khi nơi chứa tự lo việc mở.
+// A link to the messages page, or a button when the container opens it itself.
+function RowTarget({
+  id,
+  active,
+  onSelect,
+  className,
+  children,
+}: {
+  id: number
+  active: boolean
+  onSelect?: (id: number) => void
+  className: string
+  children: ReactNode
+}) {
+  if (onSelect) {
+    return (
+      <button type="button" onClick={() => onSelect(id)} className={className}>
+        {children}
+      </button>
+    )
+  }
+  return (
+    <Link to={`/messages/${id}`} aria-current={active ? 'page' : undefined} className={className}>
+      {children}
+    </Link>
   )
 }
