@@ -63,7 +63,17 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 free -h      # dòng Swap phải hiện 2.0Gi
 ```
 
-## 4. Cài Docker
+## 4. Cài Docker và các công cụ cần dùng
+
+Image tối giản của Google Cloud thiếu `cron` (cần cho DuckDNS và backup), thiếu cả trình soạn thảo, có khi thiếu luôn `curl`:
+
+```bash
+sudo apt update
+sudo apt install -y cron curl git nano
+sudo systemctl enable --now cron
+```
+
+Rồi cài Docker:
 
 ```bash
 curl -fsSL https://get.docker.com | sudo sh
