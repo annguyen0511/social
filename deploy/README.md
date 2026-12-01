@@ -123,6 +123,16 @@ nano deploy/.env
 
 Repo là public, nên **tuyệt đối không commit `deploy/.env`**. File này đã nằm trong `.gitignore`.
 
+### Thông báo đẩy (không bắt buộc)
+
+Để người dùng nhận thông báo tin nhắn khi đã đóng tab, tạo một cặp khoá VAPID **một lần duy nhất**:
+
+```bash
+docker run --rm ghcr.io/annguyen0511/social-api:latest vapid
+```
+
+Chép hai dòng in ra vào `deploy/.env`, rồi điền `VAPID_SUBJECT` bằng email của bạn. **Đừng tạo lại khoá về sau:** đổi khoá là mọi trình duyệt đã bật thông báo đều mất đăng ký, người dùng phải bật lại từ đầu. Để trống ba biến này thì tính năng tự tắt.
+
 ## 8. Chạy
 
 ```bash

@@ -24,6 +24,7 @@ COPY internal ./internal
 RUN go tool swag init -g ./api/main.go -d cmd,internal
 
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/vapid ./cmd/vapid
 RUN CGO_ENABLED=0 GOBIN=/out go install github.com/pressly/goose/v3/cmd/goose@v3.27.3
 
 FROM alpine:3.22
@@ -38,7 +39,7 @@ RUN apk add --no-cache ca-certificates tzdata \
  && mkdir -p /data/uploads \
  && chown app /data/uploads
 
-COPY --from=build /out/api /out/goose /usr/local/bin/
+COPY --from=build /out/api /out/goose /out/vapid /usr/local/bin/
 COPY cmd/migrate/migrations /app/migrations
 
 # Not root. The uploads volume is created from this image's /data/uploads on
