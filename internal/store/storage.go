@@ -19,6 +19,7 @@ var (
 	ErrNotOwner      = errors.New("only the group's owner can do that")
 	ErrGroupFull     = errors.New("a group holds at most 20 people")
 	ErrGroupEmpty    = errors.New("a group needs at least one other person")
+	ErrReplyNotFound = errors.New("the message being replied to is not in this conversation")
 
 	ErrDuplicateEmail    = errors.New("a user with that email already exists")
 	ErrDuplicateUsername = errors.New("a user with that username already exists")
@@ -80,9 +81,17 @@ type Storage struct {
 		AddMembers(ctx context.Context, actorID, conversationID int64, userIDs []int64) (int, error)
 		RemoveMember(ctx context.Context, actorID, conversationID, userID int64) error
 		Leave(ctx context.Context, actorID, conversationID int64) error
+		MemberIDs(ctx context.Context, conversationID int64) ([]int64, error)
 
 		React(ctx context.Context, actorID, conversationID, messageID int64, emoji string) error
 		Unreact(ctx context.Context, actorID, conversationID, messageID int64) error
+	}
+
+	Push interface {
+		Save(ctx context.Context, sub PushSubscription) error
+		Delete(ctx context.Context, userID int64, endpoint string) error
+		Forget(ctx context.Context, endpoint string) error
+		ForUsers(ctx context.Context, userIDs []int64) ([]PushSubscription, error)
 	}
 
 	Comment interface {
@@ -140,6 +149,7 @@ func NewStorage(db *sql.DB) Storage {
 		Comment:      &CommentStore{db},
 		Notification: &NotificationStore{db},
 		Conversation: &ConversationStore{db},
+		Push:         &PushStore{db},
 		Follow:       &FollowStore{db},
 		Block:        &BlockStore{db},
 		Like:         &LikeStore{db},

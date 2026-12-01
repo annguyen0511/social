@@ -26,6 +26,14 @@ type Conversation struct {
 	// nào cả hai tài khoản còn tồn tại.
 	MemberCount int `json:"member_count"`
 
+	// Whether the other person in a direct chat has the site open right now.
+	// Filled in by the HTTP layer from the realtime hub, which is the only
+	// thing that knows; always false for a group.
+	//
+	// Người còn lại trong chat 1-1 có đang mở trang không. Tầng HTTP điền từ
+	// hub realtime, thứ duy nhất biết điều này; với nhóm thì luôn là false.
+	PeerOnline bool `json:"peer_online"`
+
 	// The reader's own role: "owner" or "member". Only a group's owner may
 	// remove people from it.
 	//
@@ -83,7 +91,36 @@ type Message struct {
 	// Mỗi emoji đã dùng một mục, theo thứ tự lần đầu xuất hiện, để hàng
 	// reaction dưới tin nhắn không bị xáo lại mỗi khi có người bấm.
 	Reactions []Reaction `json:"reactions"`
+
+	// The message this one answers, cut short to what a quote needs. Null
+	// for an ordinary message, and also when the original is gone.
+	//
+	// Tin mà tin này trả lời, cắt gọn vừa đủ cho một đoạn trích. Null với tin
+	// thường, và cả khi tin gốc không còn.
+	ReplyTo *ReplyPreview `json:"reply_to"`
+
+	// A picture sent with the message. Null when there is none.
+	// Ảnh gửi kèm tin. Null khi không có.
+	Image *MessageImage `json:"image"`
 } //@name MessageViewModel
+
+type ReplyPreview struct {
+	ID       int64  `json:"id"`
+	Sender   *User  `json:"sender"`
+	Type     string `json:"type"`
+	Content  string `json:"content"`
+	HasImage bool   `json:"has_image"`
+} //@name ReplyPreviewViewModel
+
+type MessageImage struct {
+	// Served through the conversation, so only its members can load it.
+	// Được phục vụ qua cuộc trò chuyện, nên chỉ thành viên mới tải được.
+	URL    string `json:"url" example:"/v1/conversations/5/messages/42/image"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+
+	Name string `json:"-"`
+} //@name MessageImageViewModel
 
 type Reaction struct {
 	Emoji string `json:"emoji" example:"👍"`
@@ -105,4 +142,10 @@ type Member struct {
 	User
 	Role     string `json:"role" enums:"owner,member"`
 	JoinedAt string `json:"joined_at"`
+
+	// How far this member has read, which is what "seen" is drawn from.
+	// Thành viên này đã đọc tới đâu, thứ mà dấu "đã xem" được vẽ ra từ đó.
+	LastReadMessageID int64 `json:"last_read_message_id"`
+
+	Online bool `json:"online"`
 } //@name MemberViewModel

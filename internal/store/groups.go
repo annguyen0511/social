@@ -297,7 +297,7 @@ func (s *ConversationStore) Members(ctx context.Context, conversationID int64) (
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT u.id, u.username, u.first_name, u.last_name, COALESCE(u.avatar_url, ''),
-		       m.role, m.joined_at
+		       m.role, m.joined_at, m.last_read_message_id
 		FROM conversation_members m
 		JOIN users u ON u.id = m.user_id
 		WHERE m.conversation_id = $1 AND m.left_at IS NULL
@@ -311,7 +311,7 @@ func (s *ConversationStore) Members(ctx context.Context, conversationID int64) (
 	for rows.Next() {
 		var m model.Member
 		if err := rows.Scan(&m.ID, &m.UserName, &m.FirstName, &m.LastName, &m.AvatarURL,
-			&m.Role, &m.JoinedAt); err != nil {
+			&m.Role, &m.JoinedAt, &m.LastReadMessageID); err != nil {
 			return nil, err
 		}
 		members = append(members, m)
@@ -631,4 +631,20 @@ func (s *ConversationStore) Unreact(ctx context.Context, actorID, conversationID
 			Kind: realtime.KindReaction, ConversationID: conversationID, MessageID: messageID,
 		})
 	})
+}
+
+// MemberIDs lists who is still in a conversation, for nudges that are never
+// stored — typing — and for working out who a push notification is for.
+//
+// MemberIDs liệt kê những ai còn trong cuộc trò chuyện, cho những cú huých
+// không bao giờ được lưu — đang gõ — và để tính xem thông báo đẩy gửi cho ai.
+func (s *ConversationStore) MemberIDs(ctx context.Context, conversationID int64) ([]int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, QueryTimeoutDuration)
+	defer cancel()
+
+	var ids []int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(array_agg(user_id), '{}') FROM conversation_members
+		WHERE conversation_id = $1 AND left_at IS NULL`, conversationID).Scan(pq.Array(&ids))
+	return ids, err
 }

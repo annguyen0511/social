@@ -73,6 +73,7 @@ func (app *application) createGroupHandler(w http.ResponseWriter, r *http.Reques
 		app.internalServerError(w, r, err)
 		return
 	}
+	app.withPresence(conversation)
 	app.jsonResponse(w, r, http.StatusCreated, conversation, "group created")
 }
 
@@ -124,6 +125,7 @@ func (app *application) renameConversationHandler(w http.ResponseWriter, r *http
 		app.internalServerError(w, r, err)
 		return
 	}
+	app.withPresence(updated)
 	app.jsonResponse(w, r, http.StatusOK, updated, "group renamed")
 }
 
@@ -151,6 +153,7 @@ func (app *application) listMembersHandler(w http.ResponseWriter, r *http.Reques
 		app.internalServerError(w, r, err)
 		return
 	}
+	app.membersPresence(members)
 	app.jsonResponse(w, r, http.StatusOK, members, "members retrieved successfully")
 }
 
@@ -207,6 +210,7 @@ func (app *application) addMembersHandler(w http.ResponseWriter, r *http.Request
 		app.internalServerError(w, r, err)
 		return
 	}
+	app.membersPresence(members)
 	app.jsonResponse(w, r, http.StatusOK, addMembersResult{Added: added, Members: members}, "members added")
 }
 

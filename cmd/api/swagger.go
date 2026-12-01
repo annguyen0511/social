@@ -27,6 +27,7 @@ type MessageViewModelResponse Response[model.Message]             //@name Messag
 type MessagePageViewModelResponse Response[messagePage]           //@name MessagePageViewModelResponse
 type MemberViewModelListResponse Response[[]model.Member]         //@name MemberViewModelListResponse
 type AddMembersViewModelResponse Response[addMembersResult]       //@name AddMembersViewModelResponse
+type PushKeyViewModelResponse Response[pushKey]                   //@name PushKeyViewModelResponse
 
 type FeedPostViewModelPagination Pagination[model.FeedPost]         //@name FeedPostViewModelPagination
 type FollowViewModelPagination Pagination[model.Follow]             //@name FollowViewModelPagination

@@ -35,6 +35,17 @@ const (
 	// kịp bằng cách hỏi những gì tới sau tin mới nhất nó đang giữ, mà reaction
 	// trên một tin cũ hơn không bao giờ nằm trong câu trả lời đó.
 	KindReaction = "reaction"
+
+	// Someone's read position moved, so "seen" marks need redrawing.
+	// Vị trí đã đọc của ai đó vừa đổi, nên dấu "đã xem" cần vẽ lại.
+	KindRead = "read"
+
+	// Someone is typing. Never stored: it is worth something for a few
+	// seconds, and a client that misses one simply sees nothing.
+	//
+	// Ai đó đang gõ. Không bao giờ được lưu: nó chỉ có giá trị trong vài
+	// giây, và client lỡ mất một cái thì đơn giản là không thấy gì.
+	KindTyping = "typing"
 )
 
 type Event struct {
@@ -54,6 +65,10 @@ type Event struct {
 	// Set only for KindReaction: which message to fetch again.
 	// Chỉ có với KindReaction: tin nào cần tải lại.
 	MessageID int64 `json:"message_id,omitempty"`
+
+	// Set only for KindTyping: who is typing.
+	// Chỉ có với KindTyping: ai đang gõ.
+	UserID int64 `json:"user_id,omitempty"`
 }
 
 // buffer is how many events one connection may fall behind by.
@@ -171,6 +186,17 @@ func (h *Hub) Online() []int64 {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+// IsOnline reports whether a user has at least one connection open — a tab
+// in any browser, focused or not.
+//
+// IsOnline cho biết một người có đang mở ít nhất một kết nối không — một tab
+// ở bất kỳ trình duyệt nào, đang xem hay không.
+func (h *Hub) IsOnline(userID int64) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients[userID]) > 0
 }
 
 // Delivery is an event together with who it is for. The store layer decides

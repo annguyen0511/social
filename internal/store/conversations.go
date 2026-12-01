@@ -193,23 +193,55 @@ SELECT m.id, m.conversation_id, m.type, m.content, m.client_message_id, m.create
                WHERE message_id = m.id
                GROUP BY emoji
            ) r
-       ), '[]')
+       ), '[]'),
+       m.image_name, m.image_width, m.image_height,
+       rm.id, rm.type, left(rm.content, 140), rm.image_name IS NOT NULL,
+       rs.id, rs.username, rs.first_name, rs.last_name, COALESCE(rs.avatar_url, '')
 FROM messages m
 LEFT JOIN users s ON s.id = m.sender_id
+LEFT JOIN messages rm ON rm.id = m.reply_to_id
+LEFT JOIN users rs ON rs.id = rm.sender_id
 `
 
 func scanMessage(row interface{ Scan(...any) error }) (model.Message, error) {
 	var (
-		m         model.Message
-		cid       sql.NullString
-		sender    nullUser
-		reactions []byte
+		m           model.Message
+		cid         sql.NullString
+		sender      nullUser
+		reactions   []byte
+		imageName   sql.NullString
+		imageWidth  sql.NullInt64
+		imageHeight sql.NullInt64
+		replyID     sql.NullInt64
+		replyType   sql.NullString
+		replyText   sql.NullString
+		replyImage  sql.NullBool
+		replySender nullUser
 	)
 	dest := []any{&m.ID, &m.ConversationID, &m.Type, &m.Content, &cid, &m.CreatedAt}
 	dest = append(dest, sender.dest()...)
-	dest = append(dest, &reactions)
+	dest = append(dest, &reactions, &imageName, &imageWidth, &imageHeight,
+		&replyID, &replyType, &replyText, &replyImage)
+	dest = append(dest, replySender.dest()...)
 	if err := row.Scan(dest...); err != nil {
 		return m, err
+	}
+	if imageName.Valid {
+		m.Image = &model.MessageImage{
+			Name:   imageName.String,
+			URL:    fmt.Sprintf("/v1/conversations/%d/messages/%d/image", m.ConversationID, m.ID),
+			Width:  int(imageWidth.Int64),
+			Height: int(imageHeight.Int64),
+		}
+	}
+	if replyID.Valid {
+		m.ReplyTo = &model.ReplyPreview{
+			ID:       replyID.Int64,
+			Sender:   replySender.user(),
+			Type:     replyType.String,
+			Content:  replyText.String,
+			HasImage: replyImage.Bool,
+		}
 	}
 	if err := json.Unmarshal(reactions, &m.Reactions); err != nil {
 		return m, err
@@ -479,12 +511,43 @@ func (s *ConversationStore) Send(ctx context.Context, senderID int64, m *model.M
 			}
 		}
 
+		// A reply may only point inside the same conversation. Without this
+		// check a member could quote, and so read, a message from a chat they
+		// were never in.
+		//
+		// Một trả lời chỉ được trỏ tới tin trong cùng cuộc trò chuyện. Thiếu
+		// phép kiểm này, một thành viên có thể trích dẫn — tức là đọc được —
+		// một tin của cuộc chat mà họ chưa từng ở trong.
+		var replyTo sql.NullInt64
+		if m.ReplyTo != nil {
+			var ok bool
+			if err := tx.QueryRowContext(ctx, `
+				SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1 AND conversation_id = $2)`,
+				m.ReplyTo.ID, m.ConversationID).Scan(&ok); err != nil {
+				return err
+			}
+			if !ok {
+				return ErrReplyNotFound
+			}
+			replyTo = sql.NullInt64{Int64: m.ReplyTo.ID, Valid: true}
+		}
+
+		var imageName sql.NullString
+		var imageWidth, imageHeight sql.NullInt64
+		if m.Image != nil {
+			imageName = sql.NullString{String: m.Image.Name, Valid: true}
+			imageWidth = sql.NullInt64{Int64: int64(m.Image.Width), Valid: true}
+			imageHeight = sql.NullInt64{Int64: int64(m.Image.Height), Valid: true}
+		}
+
 		var id int64
 		err = tx.QueryRowContext(ctx, `
-			INSERT INTO messages (conversation_id, sender_id, content, client_message_id)
-			VALUES ($1, $2, $3, NULLIF($4, '')::uuid)
+			INSERT INTO messages (conversation_id, sender_id, content, client_message_id,
+			                      reply_to_id, image_name, image_width, image_height)
+			VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8)
 			ON CONFLICT (sender_id, conversation_id, client_message_id) DO NOTHING
-			RETURNING id`, m.ConversationID, senderID, m.Content, cid).Scan(&id)
+			RETURNING id`, m.ConversationID, senderID, m.Content, cid,
+			replyTo, imageName, imageWidth, imageHeight).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errAlreadySent
 		}
@@ -641,7 +704,9 @@ func (s *ConversationStore) Messages(ctx context.Context, conversationID, before
 // conversation, or a client could mark a chat read up to a message that has
 // not been sent yet.
 //
-// The reader's own other tabs are nudged so their badges drop too.
+// Everyone in the conversation is nudged: the reader's own other tabs so
+// their badges drop, and the others so the "seen" mark under their messages
+// moves.
 //
 // MarkRead đẩy vị trí đã đọc của viewerID lên tới messageID.
 //
@@ -650,28 +715,30 @@ func (s *ConversationStore) Messages(ctx context.Context, conversationID, before
 // cũng phải thuộc cuộc trò chuyện này, nếu không client có thể đánh dấu đã
 // đọc tới một tin còn chưa được gửi.
 //
-// Các tab khác của chính người đọc được huých để huy hiệu của chúng cũng giảm
-// theo.
+// Mọi người trong cuộc trò chuyện đều được huých: các tab khác của chính
+// người đọc để huy hiệu giảm theo, và những người còn lại để dấu "đã xem"
+// dưới tin của họ dịch chuyển.
 func (s *ConversationStore) MarkRead(ctx context.Context, viewerID, conversationID, messageID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeoutDuration)
 	defer cancel()
 
-	res, err := s.db.ExecContext(ctx, `
-	UPDATE conversation_members SET last_read_message_id = $3
-	WHERE conversation_id = $1 AND user_id = $2 AND left_at IS NULL
-	  AND last_read_message_id < $3
-	  AND EXISTS (SELECT 1 FROM messages WHERE id = $3 AND conversation_id = $1)`,
-		conversationID, viewerID, messageID)
-	if err != nil {
-		return err
-	}
+	return withTx(ctx, s.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+		UPDATE conversation_members SET last_read_message_id = $3
+		WHERE conversation_id = $1 AND user_id = $2 AND left_at IS NULL
+		  AND last_read_message_id < $3
+		  AND EXISTS (SELECT 1 FROM messages WHERE id = $3 AND conversation_id = $1)`,
+			conversationID, viewerID, messageID)
+		if err != nil {
+			return err
+		}
 
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		collect(ctx, viewerID, realtime.Event{Kind: realtime.KindMessage, ConversationID: conversationID})
-	}
-	return nil
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		return s.collectForMembers(ctx, tx, conversationID, realtime.Event{
+			Kind: realtime.KindRead, ConversationID: conversationID,
+		})
+	})
 }

@@ -54,6 +54,11 @@ func main() {
 			issuer: env.GetString("JWT_ISSUER", "social-network"),
 			exp:    env.GetDuration("JWT_EXP", 3*24*time.Hour),
 		},
+		push: pushConfig{
+			publicKey:  env.GetString("VAPID_PUBLIC_KEY", ""),
+			privateKey: env.GetString("VAPID_PRIVATE_KEY", ""),
+			subject:    env.GetString("VAPID_SUBJECT", ""),
+		},
 		mail: mailConfig{
 			exp: env.GetDuration("INVITATION_EXP", 3*24*time.Hour),
 			// Empty by default so the SMTP username can stand in for it below:
@@ -163,6 +168,22 @@ func main() {
 		logger.Panicw("failed to prepare upload directory", "dir", cfg.uploadDir, "error", err)
 	}
 
+	chatImages, err := upload.NewStore(filepath.Join(cfg.uploadDir, "chat"))
+	if err != nil {
+		logger.Panicw("failed to prepare upload directory", "dir", cfg.uploadDir, "error", err)
+	}
+
+	if cfg.push.privateKey == "" {
+		logger.Warnw("VAPID keys not set, push notifications are off")
+	} else if cfg.push.subject == "" {
+		// Push services reject a signature with no contact, so this would
+		// fail on every send rather than at start-up.
+		//
+		// Dịch vụ push từ chối chữ ký không có thông tin liên hệ, nên thiếu
+		// cái này thì lần gửi nào cũng hỏng chứ không phải hỏng lúc khởi động.
+		logger.Fatal("VAPID_SUBJECT is required when VAPID keys are set")
+	}
+
 	logger.Infoln("database connection pool establised")
 	store := store.NewStorage(db)
 
@@ -174,6 +195,7 @@ func main() {
 		authenticator: authenticator,
 		avatars:       avatars,
 		postImages:    postImages,
+		chatImages:    chatImages,
 		hub:           realtime.New(),
 	}
 

@@ -141,3 +141,20 @@ func TestConcurrentUse(t *testing.T) {
 		t.Fatalf("sau khi mọi kết nối đóng, map phải rỗng, còn %d", n)
 	}
 }
+
+// Online theo từng người: mở tab là online, đóng tab cuối là không.
+// Online per person: a tab open means online, closing the last one means not.
+func TestIsOnline(t *testing.T) {
+	h := New()
+	if h.IsOnline(7) {
+		t.Fatal("chưa kết nối mà đã online")
+	}
+	_, off := h.Subscribe(7)
+	if !h.IsOnline(7) || h.IsOnline(8) {
+		t.Fatal("IsOnline sai người")
+	}
+	off()
+	if h.IsOnline(7) {
+		t.Fatal("đóng tab rồi vẫn online")
+	}
+}

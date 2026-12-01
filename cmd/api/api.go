@@ -26,6 +26,7 @@ type application struct {
 	authenticator auth.Authenticator
 	avatars       *upload.Store
 	postImages    *upload.Store
+	chatImages    *upload.Store
 	hub           *realtime.Hub
 }
 
@@ -35,6 +36,7 @@ type config struct {
 	env      string
 	apiURL   string
 	mail     mailConfig
+	push     pushConfig
 
 	// CIDRs of the reverse proxies in front of the API. Empty means none, and
 	// the TCP peer is taken as the client.
@@ -79,6 +81,19 @@ type mailConfig struct {
 	// mà trình đọc mail không gọi được, nên link trỏ tới một trang rồi trang
 	// đó gọi API.
 	frontendURL string
+}
+
+// pushConfig holds the VAPID key pair push notifications are signed with.
+// Empty keys switch push off. Generate a pair with `go run ./cmd/vapid`.
+//
+// pushConfig giữ cặp khoá VAPID dùng để ký thông báo đẩy. Khoá rỗng thì tắt
+// push. Tạo một cặp bằng `go run ./cmd/vapid`.
+type pushConfig struct {
+	publicKey  string
+	privateKey string
+	// An email address or https URL push services can reach the sender at.
+	// Một địa chỉ email hoặc URL https mà dịch vụ push dùng để liên hệ.
+	subject string
 }
 
 type sendGridConfig struct {
@@ -249,6 +264,14 @@ func (app *application) mount() *chi.Mux {
 				r.Put("/{notificationID}/read", app.readNotificationHandler)
 			})
 
+			r.Route("/push", func(r chi.Router) {
+				r.Use(app.requireAuth)
+
+				r.Get("/public-key", app.pushKeyHandler)
+				r.Post("/subscriptions", app.subscribePushHandler)
+				r.Delete("/subscriptions", app.unsubscribePushHandler)
+			})
+
 			r.Route("/conversations", func(r chi.Router) {
 				r.Use(app.requireAuth)
 
@@ -263,6 +286,9 @@ func (app *application) mount() *chi.Mux {
 					r.Patch("/", app.renameConversationHandler)
 					r.Get("/messages", app.listMessagesHandler)
 					r.Post("/messages", app.sendMessageHandler)
+					r.Post("/messages/image", app.sendImageHandler)
+					r.Get("/messages/{messageID}/image", app.serveMessageImageHandler)
+					r.Post("/typing", app.typingHandler)
 					r.Get("/messages/{messageID}", app.getMessageHandler)
 					r.Put("/messages/{messageID}/reaction", app.reactHandler)
 					r.Delete("/messages/{messageID}/reaction", app.unreactHandler)

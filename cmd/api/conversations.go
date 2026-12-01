@@ -90,6 +90,9 @@ func (app *application) listConversationsHandler(w http.ResponseWriter, r *http.
 		return
 	}
 
+	for i := range items {
+		app.withPresence(&items[i])
+	}
 	app.jsonResponse(w, r, http.StatusOK, newPagination(items, page, total), "conversations retrieved successfully")
 }
 
@@ -178,6 +181,7 @@ func (app *application) openDirectConversationHandler(w http.ResponseWriter, r *
 	if created {
 		status = http.StatusCreated
 	}
+	app.withPresence(conversation)
 	app.jsonResponse(w, r, status, conversation, "conversation opened")
 }
 
@@ -200,6 +204,7 @@ func (app *application) getConversationHandler(w http.ResponseWriter, r *http.Re
 		app.internalServerError(w, r, errConversationMissing)
 		return
 	}
+	app.withPresence(conversation)
 	app.jsonResponse(w, r, http.StatusOK, conversation, "conversation retrieved successfully")
 }
 
@@ -291,6 +296,12 @@ type sendMessageRequest struct {
 	// Không bắt buộc, nhưng client có thử lại thì nên gửi: cùng một id hai
 	// lần sẽ trả về tin đã lưu chứ không đăng thêm lần nữa.
 	ClientMessageID string `json:"client_message_id" validate:"omitempty,uuid" example:"7d444840-9dc0-11d1-b245-5ffdce74fad2"`
+
+	// The message this one answers, if any. It must be in the same
+	// conversation.
+	//
+	// Tin mà tin này trả lời, nếu có. Phải nằm trong cùng cuộc trò chuyện.
+	ReplyToID int64 `json:"reply_to_id" validate:"omitempty,gt=0" example:"41"`
 } //@name SendMessageModel
 
 // sendMessageHandler godoc
@@ -337,20 +348,37 @@ func (app *application) sendMessageHandler(w http.ResponseWriter, r *http.Reques
 	if req.ClientMessageID != "" {
 		message.ClientMessageID = &req.ClientMessageID
 	}
+	if req.ReplyToID > 0 {
+		message.ReplyTo = &model.ReplyPreview{ID: req.ReplyToID}
+	}
 
-	if err := app.store.Conversation.Send(r.Context(), authUser(r).ID, &message); err != nil {
+	app.send(w, r, conversation, &message)
+}
+
+// send stores a message and answers with it, then pushes a notification to
+// members who are not on the site. Shared by text and picture messages.
+//
+// send lưu một tin và trả lời bằng chính tin đó, rồi gửi thông báo đẩy cho
+// những thành viên không đang mở trang. Dùng chung cho tin chữ và tin ảnh.
+func (app *application) send(w http.ResponseWriter, r *http.Request, conversation *model.Conversation, message *model.Message) bool {
+	sender := authUser(r)
+	if err := app.store.Conversation.Send(r.Context(), sender.ID, message); err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			app.notFoundResponse(w, r, err)
 		case errors.Is(err, store.ErrCannotMessage):
 			app.forbiddenResponse(w, r, err)
+		case errors.Is(err, store.ErrReplyNotFound):
+			app.badRequestResponse(w, r, err)
 		default:
 			app.internalServerError(w, r, err)
 		}
-		return
+		return false
 	}
 
+	app.pushMessage(conversation, message, sender)
 	app.jsonResponse(w, r, http.StatusCreated, message, "message sent")
+	return true
 }
 
 type readConversationRequest struct {
