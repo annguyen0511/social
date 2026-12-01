@@ -298,6 +298,10 @@ export type Conversation = {
   type: 'direct' | 'group'
   name: string
   peer: User | null
+  member_count: number
+  // Chỉ trưởng nhóm mới xoá được người khác khỏi nhóm.
+  // Only a group's owner may remove other people from it.
+  my_role: 'owner' | 'member'
   last_message: Message | null
   last_read_message_id: number
   // Dừng đếm ở 100; giao diện hiện "99+".
@@ -318,6 +322,25 @@ export type Message = {
   content: string
   client_message_id: string | null
   created_at: string
+  reactions: Reaction[]
+}
+
+// Hàng reaction nhanh mặc định. Server nhận bất kỳ emoji đơn nào; sáu cái
+// này chỉ là thứ hiện sẵn trước khi người dùng có emoji quen tay của riêng mình.
+//
+// The default quick row. The server accepts any single emoji; these six are
+// only what shows before someone has favourites of their own.
+export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '😡'] as const
+
+export type Reaction = {
+  emoji: string
+  count: number
+  user_ids: number[]
+}
+
+export type Member = User & {
+  role: 'owner' | 'member'
+  joined_at: string
 }
 
 // Phân trang theo con trỏ: mỗi trang cũ trước mới sau, has_more nói còn nữa

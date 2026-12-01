@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { MessageCircle } from 'lucide-react'
+import { MessageCircle, UsersRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from 'cn'
@@ -11,6 +12,8 @@ import { FALLBACK_POLL_MS } from '../notifications/useUnreadCount'
 import { useRealtime } from '../realtime/RealtimeProvider'
 import { UserAvatar } from '../users/UserAvatar'
 import { conversationTitle } from './cache'
+import { CreateGroupDialog } from './CreateGroupDialog'
+import { GroupAvatar } from './GroupAvatar'
 
 const PAGE_SIZE = 20
 
@@ -31,6 +34,7 @@ const PAGE_SIZE = 20
  */
 export function ConversationList({ activeID }: { activeID?: number }) {
   const { live } = useRealtime()
+  const [creating, setCreating] = useState(false)
   const me = useQuery({
     queryKey: ['users', 'me'],
     queryFn: ({ signal }) => get<User>('/v1/users/me', signal),
@@ -53,7 +57,14 @@ export function ConversationList({ activeID }: { activeID?: number }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <h1 className="px-4 pt-4 pb-3 text-xl font-semibold">Tin nhắn</h1>
+      <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-3">
+        <h1 className="text-xl font-semibold">Tin nhắn</h1>
+        <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
+          <UsersRound />
+          Tạo nhóm
+        </Button>
+      </div>
+      <CreateGroupDialog open={creating} onOpenChange={setCreating} />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {list.isPending ? (
@@ -114,9 +125,22 @@ function Row({ conversation: c, active, meID }: { conversation: Conversation; ac
   //
   // "Bạn: " before your own message. Without it the inbox cannot say who is
   // waiting on whom for an answer.
-  const preview = last
-    ? `${last.sender && last.sender.id === meID ? 'Bạn: ' : ''}${last.content}`
-    : 'Chưa có tin nhắn'
+  //
+  // Trong nhóm, tin của người khác thì ghi tên họ trước, vì ở đó "người kia"
+  // có tới mười chín người. Dòng hệ thống đã tự nói ai làm gì nên không thêm.
+  //
+  // In a group, someone else's message gets their first name in front,
+  // since "the other person" there could be any of nineteen. A system line
+  // already says who did what, so it gets nothing added.
+  const who =
+    !last || last.type === 'system'
+      ? ''
+      : last.sender && last.sender.id === meID
+        ? 'Bạn: '
+        : c.type === 'group'
+          ? `${last.sender?.first_name ?? 'Ai đó'}: `
+          : ''
+  const preview = last ? `${who}${last.content}` : 'Chưa có tin nhắn'
 
   return (
     <li>
@@ -128,7 +152,9 @@ function Row({ conversation: c, active, meID }: { conversation: Conversation; ac
           active && 'bg-muted',
         )}
       >
-        {c.peer ? (
+        {c.type === 'group' ? (
+          <GroupAvatar className="size-11" />
+        ) : c.peer ? (
           <UserAvatar user={c.peer} className="size-11 shrink-0" />
         ) : (
           <span className="grid size-11 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">

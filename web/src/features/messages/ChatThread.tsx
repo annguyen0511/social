@@ -6,8 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from 'cn'
-import { HttpError, get, post, put } from '../../api/client'
-import type { Conversation, Message, MessagePage, User } from '../../api/types'
+import { HttpError, del, get, post, put } from '../../api/client'
+import type { Conversation, Member, Message, MessagePage, User } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
 import { useRealtime } from '../realtime/RealtimeProvider'
 import { UserAvatar } from '../users/UserAvatar'
@@ -17,9 +17,14 @@ import {
   catchUp,
   conversationTitle,
   flatten,
+  membersKey,
   messagesKey,
   newClientID,
+  replaceMessage,
 } from './cache'
+import { GroupAvatar } from './GroupAvatar'
+import { GroupPanel } from './GroupPanel'
+import { ReactionPicker } from './ReactionPicker'
 
 const MAX_LENGTH = 4000
 
@@ -46,6 +51,7 @@ type Pending = {
 export function ChatThread({ conversationID }: { conversationID: number }) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<Pending[]>([])
+  const [panelOpen, setPanelOpen] = useState(false)
 
   const me = useQuery({
     queryKey: ['users', 'me'],
@@ -73,6 +79,35 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
   })
 
   const messages = flatten(thread.data)
+
+  // Tên của từng thành viên, để hàng reaction nói được ai đã bấm. Người đã
+  // rời nhóm không còn trong danh sách và hiện thành "ai đó".
+  //
+  // Each member's name, so a reaction row can say who pressed it. Someone who
+  // has left is no longer listed and shows as "someone".
+  const members = useQuery({
+    queryKey: membersKey(conversationID),
+    queryFn: ({ signal }) => get<Member[]>(`/v1/conversations/${conversationID}/members`, signal),
+    enabled: conversation.isSuccess,
+  })
+  const names = new Map((members.data ?? []).map((m) => [m.id, `${m.first_name} ${m.last_name}`]))
+  const meID = me.data?.id
+  const group = conversation.data?.type === 'group'
+
+  // Bấm lại đúng emoji mình đã chọn là gỡ nó đi; bấm emoji khác là đổi.
+  // Pressing the emoji you already chose takes it back; another one swaps.
+  const react = async (message: Message, emoji: string) => {
+    const mine = message.reactions.find((r) => meID !== undefined && r.user_ids.includes(meID))
+    const path = `/v1/conversations/${conversationID}/messages/${message.id}/reaction`
+    try {
+      const updated =
+        mine?.emoji === emoji ? await del<Message>(path) : await put<Message>(path, { emoji })
+      replaceMessage(queryClient, conversationID, updated)
+    } catch {
+      // Hỏng thì không đổi gì trên màn hình; bấm lại là được.
+      // A failure changes nothing on screen; pressing again is enough.
+    }
+  }
 
   // Một tin đang chờ mà đã có trong cache — vì cú huých của luồng sự kiện về
   // trước phản hồi của chính lần gửi — thì không vẽ lần thứ hai.
@@ -135,7 +170,15 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <Header conversation={conversation.data} />
+      <Header conversation={conversation.data} onOpenPanel={() => setPanelOpen(true)} />
+      {conversation.data && group && (
+        <GroupPanel
+          conversation={conversation.data}
+          meID={meID}
+          open={panelOpen}
+          onOpenChange={setPanelOpen}
+        />
+      )}
 
       {/* column-reverse giữ khung cuộn neo ở đáy: mở ra là thấy tin mới
           nhất, tin mới tới thì vẫn ở đáy, và nạp thêm tin cũ ở phía trên
@@ -175,20 +218,39 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
             </p>
           ) : (
             <ol className="space-y-1">
-              {messages.map((m, i) => (
-                <Bubble
-                  key={m.id}
-                  message={m}
-                  mine={!!m.sender && m.sender.id === me.data?.id}
-                  // Giờ chỉ hiện ở tin cuối của một chuỗi liền nhau cùng người
-                  // gửi. Hiện ở mọi tin thì khung chat thành một cột giờ.
-                  //
-                  // The time shows only under the last of a run from the same
-                  // sender. On every message the chat becomes a column of
-                  // timestamps.
-                  lastOfRun={messages[i + 1]?.sender?.id !== m.sender?.id}
-                />
-              ))}
+              {messages.map((m, i) => {
+                if (m.type === 'system') return <SystemLine key={m.id} message={m} />
+
+                // Một "chuỗi" là các tin liền nhau của cùng một người, ngắt bởi
+                // người khác hoặc bởi một dòng hệ thống.
+                // A "run" is consecutive messages from one person, broken by
+                // someone else or by a system line.
+                const prev = messages[i - 1]
+                const next = messages[i + 1]
+                const sameAsPrev = prev?.type === 'text' && prev.sender?.id === m.sender?.id
+                const sameAsNext = next?.type === 'text' && next.sender?.id === m.sender?.id
+                return (
+                  <Bubble
+                    key={m.id}
+                    message={m}
+                    mine={!!m.sender && m.sender.id === meID}
+                    // Giờ chỉ hiện ở tin cuối của một chuỗi. Hiện ở mọi tin thì
+                    // khung chat thành một cột giờ.
+                    //
+                    // The time shows only under the last of a run. On every
+                    // message the chat becomes a column of timestamps.
+                    lastOfRun={!sameAsNext}
+                    // Trong nhóm, tên người gửi hiện ở tin đầu của chuỗi — chat
+                    // 1-1 thì ai cũng biết người kia là ai.
+                    // In a group the sender's name heads each run; in a direct
+                    // chat everyone knows who the other person is.
+                    showSender={group && !sameAsPrev}
+                    meID={meID}
+                    names={names}
+                    onReact={(emoji) => void react(m, emoji)}
+                  />
+                )
+              })}
               {waiting.map((p) => (
                 <PendingBubble key={p.clientID} pending={p} onRetry={() => void send(p)} />
               ))}
@@ -244,7 +306,7 @@ function useMarkRead(conversationID: number, conversation: Conversation | undefi
   }, [conversationID, conversation, newestID, visible, queryClient])
 }
 
-function Header({ conversation }: { conversation?: Conversation }) {
+function Header({ conversation, onOpenPanel }: { conversation?: Conversation; onOpenPanel: () => void }) {
   return (
     <div className="flex items-center gap-3 border-b border-border px-4 py-3">
       {/* Màn hình hẹp chỉ hiện một cột, nên cần đường quay về hộp thư.
@@ -268,6 +330,20 @@ function Header({ conversation }: { conversation?: Conversation }) {
             <p className="truncate text-xs text-muted-foreground">@{conversation.peer.username}</p>
           </div>
         </Link>
+      ) : conversation.type === 'group' ? (
+        <button
+          type="button"
+          onClick={onOpenPanel}
+          className="flex min-w-0 items-center gap-3 text-left hover:opacity-80"
+        >
+          <GroupAvatar className="size-9" />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold">{conversationTitle(conversation)}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {conversation.member_count} thành viên · Xem thông tin nhóm
+            </p>
+          </div>
+        </button>
       ) : (
         <p className="text-sm font-semibold text-muted-foreground">{conversationTitle(conversation)}</p>
       )}
@@ -275,18 +351,86 @@ function Header({ conversation }: { conversation?: Conversation }) {
   )
 }
 
-function Bubble({ message, mine, lastOfRun }: { message: Message; mine: boolean; lastOfRun: boolean }) {
+function SystemLine({ message }: { message: Message }) {
   return (
-    <li className={cn('flex flex-col', mine ? 'items-end' : 'items-start', lastOfRun && 'mb-2')}>
-      <p
-        title={formatDateTime(message.created_at)}
-        className={cn(
-          'max-w-[75%] rounded-2xl px-3.5 py-2 text-sm break-words whitespace-pre-wrap',
-          mine ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground',
-        )}
-      >
-        {message.content}
-      </p>
+    <li className="my-3 px-6 text-center text-xs text-muted-foreground" title={formatDateTime(message.created_at)}>
+      {message.content}
+    </li>
+  )
+}
+
+function Bubble({
+  message,
+  mine,
+  lastOfRun,
+  showSender,
+  meID,
+  names,
+  onReact,
+}: {
+  message: Message
+  mine: boolean
+  lastOfRun: boolean
+  showSender: boolean
+  meID?: number
+  names: Map<number, string>
+  onReact: (emoji: string) => void
+}) {
+  const sender = message.sender
+  const myEmoji = message.reactions.find((r) => meID !== undefined && r.user_ids.includes(meID))?.emoji
+
+  return (
+    <li className={cn('group/bubble flex flex-col', mine ? 'items-end' : 'items-start', lastOfRun && 'mb-2')}>
+      {showSender && !mine && (
+        <span className="mt-2 mb-0.5 flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
+          {sender && <UserAvatar user={sender} className="size-4 text-[8px]" />}
+          {sender ? `${sender.first_name} ${sender.last_name}` : 'Người dùng đã bị xóa'}
+        </span>
+      )}
+
+      <div className={cn('flex max-w-[75%] items-center gap-1', mine && 'flex-row-reverse')}>
+        <p
+          title={formatDateTime(message.created_at)}
+          className={cn(
+            'min-w-0 rounded-2xl px-3.5 py-2 text-sm break-words whitespace-pre-wrap',
+            mine ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground',
+          )}
+        >
+          {message.content}
+        </p>
+
+        <ReactionPicker myEmoji={myEmoji} align={mine ? 'end' : 'start'} onPick={onReact} />
+      </div>
+
+      {message.reactions.length > 0 && (
+        <ul className={cn('-mt-1 flex flex-wrap gap-1 px-1', mine ? 'justify-end' : 'justify-start')}>
+          {message.reactions.map((r) => {
+            const reacted = meID !== undefined && r.user_ids.includes(meID)
+            const who = r.user_ids
+              .map((id) => (id === meID ? 'Bạn' : (names.get(id) ?? 'ai đó')))
+              .join(', ')
+            return (
+              <li key={r.emoji}>
+                <button
+                  type="button"
+                  onClick={() => onReact(r.emoji)}
+                  title={who}
+                  aria-label={`${r.emoji} ${r.count}: ${who}`}
+                  aria-pressed={reacted}
+                  className={cn(
+                    'flex items-center gap-1 rounded-full border bg-background px-1.5 py-0.5 text-xs shadow-sm',
+                    reacted ? 'border-primary text-primary' : 'border-border text-muted-foreground',
+                  )}
+                >
+                  <span className="text-sm leading-none">{r.emoji}</span>
+                  {r.count > 1 && r.count}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
       {lastOfRun && (
         <span className="mt-1 px-1 text-[11px] text-muted-foreground">
           {!mine && !message.sender && 'Người dùng đã bị xóa · '}
@@ -337,7 +481,9 @@ function Composer({ conversation, onSend }: { conversation?: Conversation; onSen
       <p className="border-t border-border px-4 py-4 text-center text-sm text-muted-foreground">
         {conversation.type === 'direct' && !conversation.peer
           ? 'Người dùng này đã bị xóa. Bạn vẫn xem được tin nhắn cũ.'
-          : 'Hai bạn cần theo dõi nhau để tiếp tục nhắn tin.'}
+          : conversation.type === 'group'
+            ? 'Bạn không còn nhắn được trong nhóm này.'
+            : 'Hai bạn cần theo dõi nhau để tiếp tục nhắn tin.'}
       </p>
     )
   }

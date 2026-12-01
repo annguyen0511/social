@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { catchUp } from '../messages/cache'
+import { catchUp, refreshMessage } from '../messages/cache'
 
 const BASE = import.meta.env.VITE_API_URL ?? ''
 
@@ -149,6 +149,22 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         // A failure is let go: the next nudge, or the refetch on returning
         // to the tab, makes up for it.
         catchUp(queryClient, conversation_id).catch(() => {})
+      }
+    })
+
+    source.addEventListener('reaction', (event) => {
+      heard()
+      // Không đụng tới hộp thư: một reaction không đổi thứ tự hay số chưa
+      // đọc. Chỉ đúng một bong bóng cần vẽ lại.
+      //
+      // The inbox is left alone: a reaction changes neither its order nor
+      // the unread counts. Exactly one bubble needs redrawing.
+      const { conversation_id, message_id } = JSON.parse(event.data) as {
+        conversation_id?: number
+        message_id?: number
+      }
+      if (conversation_id && message_id) {
+        refreshMessage(queryClient, conversation_id, message_id).catch(() => {})
       }
     })
 

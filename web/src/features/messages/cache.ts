@@ -125,3 +125,38 @@ export function conversationTitle(c: { type: string; name: string; peer: { first
   if (c.type === 'group') return c.name || 'Nhóm'
   return c.peer ? `${c.peer.first_name} ${c.peer.last_name}` : 'Người dùng đã bị xóa'
 }
+
+/**
+ * Puts a fresher copy of one message into a cached thread, wherever it sits.
+ *
+ * Used for reactions, which can change on a message far back in the history,
+ * where catchUp — which only asks for what came after the newest — never
+ * looks.
+ *
+ * Đặt bản mới hơn của một tin vào luồng trong cache, dù nó nằm ở đâu.
+ *
+ * Dùng cho reaction, thứ có thể đổi trên một tin nằm sâu trong lịch sử, nơi
+ * mà catchUp — vốn chỉ hỏi những gì tới sau tin mới nhất — không bao giờ nhìn
+ * tới.
+ */
+export function replaceMessage(queryClient: QueryClient, conversationID: number, message: Message) {
+  queryClient.setQueryData<MessagePages>(messagesKey(conversationID), (data) => {
+    if (!data) return data
+    return {
+      ...data,
+      pages: data.pages.map((page) => ({
+        ...page,
+        items: page.items.map((m) => (m.id === message.id ? message : m)),
+      })),
+    }
+  })
+}
+
+/** Lấy lại một tin sau khi reaction của nó đổi. / Refetches one message after its reactions changed. */
+export async function refreshMessage(queryClient: QueryClient, conversationID: number, messageID: number) {
+  if (!queryClient.getQueryData(messagesKey(conversationID))) return
+  const message = await get<Message>(`/v1/conversations/${conversationID}/messages/${messageID}`)
+  replaceMessage(queryClient, conversationID, message)
+}
+
+export const membersKey = (conversationID: number) => ['conversations', conversationID, 'members'] as const
