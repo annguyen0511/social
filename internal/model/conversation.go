@@ -19,6 +19,20 @@ type Conversation struct {
 	// hợp ấy chứ không đoán.
 	Peer *User `json:"peer"`
 
+	// Members still in the conversation. Always 2 for a direct chat while
+	// both accounts exist.
+	//
+	// Số thành viên còn trong cuộc trò chuyện. Luôn là 2 với chat 1-1 chừng
+	// nào cả hai tài khoản còn tồn tại.
+	MemberCount int `json:"member_count"`
+
+	// The reader's own role: "owner" or "member". Only a group's owner may
+	// remove people from it.
+	//
+	// Vai trò của chính người đọc: "owner" hoặc "member". Chỉ trưởng nhóm mới
+	// được xoá người khác khỏi nhóm.
+	MyRole string `json:"my_role" enums:"owner,member"`
+
 	LastMessage *Message `json:"last_message"`
 
 	LastReadMessageID int64 `json:"last_read_message_id"`
@@ -62,4 +76,33 @@ type Message struct {
 	Content         string  `json:"content"`
 	ClientMessageID *string `json:"client_message_id"`
 	CreatedAt       string  `json:"created_at"`
+
+	// One entry per emoji used, in the order each first appeared, so the row
+	// under a message does not reshuffle as people react.
+	//
+	// Mỗi emoji đã dùng một mục, theo thứ tự lần đầu xuất hiện, để hàng
+	// reaction dưới tin nhắn không bị xáo lại mỗi khi có người bấm.
+	Reactions []Reaction `json:"reactions"`
 } //@name MessageViewModel
+
+type Reaction struct {
+	Emoji string `json:"emoji" example:"👍"`
+	Count int    `json:"count" example:"2"`
+
+	// Who reacted, oldest first. A group holds at most 20 people, so the list
+	// stays short enough to send whole, and the client already has the
+	// members' names to say who they were.
+	//
+	// Những ai đã react, người đầu tiên trước. Một nhóm tối đa 20 người nên
+	// danh sách đủ ngắn để gửi nguyên, và client vốn đã có tên các thành viên
+	// để nói đó là ai.
+	UserIDs []int64 `json:"user_ids"`
+} //@name ReactionViewModel
+
+// Member is one person in a conversation, as its member list shows them.
+// Member là một người trong cuộc trò chuyện, như danh sách thành viên hiển thị.
+type Member struct {
+	User
+	Role     string `json:"role" enums:"owner,member"`
+	JoinedAt string `json:"joined_at"`
+} //@name MemberViewModel

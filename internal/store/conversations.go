@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -66,7 +67,9 @@ func canMessageSQL(me, peer string) string {
 // "người còn lại" — đều treo trên dòng ấy, và vì một cuộc mà người đọc không
 // ở trong (hoặc đã rời) thì đơn giản là không được tìm thấy.
 var conversationSelect = `
-SELECT c.id, c.type, COALESCE(c.name, ''), me.last_read_message_id,
+SELECT c.id, c.type, COALESCE(c.name, ''), me.last_read_message_id, me.role,
+       (SELECT COUNT(*) FROM conversation_members cm
+        WHERE cm.conversation_id = c.id AND cm.left_at IS NULL),
        peer.id, peer.username, peer.first_name, peer.last_name, peer.avatar_url,
        lm.id, lm.type, lm.content, lm.client_message_id, lm.created_at,
        s.id, s.username, s.first_name, s.last_name, COALESCE(s.avatar_url, ''),
@@ -75,6 +78,7 @@ SELECT c.id, c.type, COALESCE(c.name, ''), me.last_read_message_id,
             WHERE x.conversation_id = c.id
               AND x.id > me.last_read_message_id
               AND x.sender_id IS DISTINCT FROM me.user_id
+              AND x.type = 'text'
             LIMIT ` + fmt.Sprint(unreadCap) + `
        ) unread),
        CASE WHEN c.type = 'group' THEN TRUE
@@ -140,7 +144,7 @@ func scanConversation(row interface{ Scan(...any) error }) (model.Conversation, 
 		lastAt   sql.NullString
 	)
 
-	dest := []any{&c.ID, &c.Type, &c.Name, &c.LastReadMessageID}
+	dest := []any{&c.ID, &c.Type, &c.Name, &c.LastReadMessageID, &c.MyRole, &c.MemberCount}
 	dest = append(dest, peer.dest()...)
 	dest = append(dest, &lastID, &lastType, &lastText, &lastCID, &lastAt)
 	dest = append(dest, sender.dest()...)
@@ -159,6 +163,7 @@ func scanConversation(row interface{ Scan(...any) error }) (model.Conversation, 
 			Type:           lastType.String,
 			Content:        lastText.String,
 			CreatedAt:      lastAt.String,
+			Reactions:      []model.Reaction{},
 		}
 		if lastCID.Valid {
 			c.LastMessage.ClientMessageID = &lastCID.String
@@ -167,22 +172,46 @@ func scanConversation(row interface{ Scan(...any) error }) (model.Conversation, 
 	return c, nil
 }
 
+// messageSelect reads messages with their reactions folded in as JSON: one
+// subquery per message rather than a second round trip, and a page is at most
+// a hundred of them.
+//
+// messageSelect đọc tin nhắn kèm reaction gộp sẵn thành JSON: mỗi tin một
+// truy vấn con thay vì thêm một lượt gọi nữa, và một trang tối đa chỉ một
+// trăm tin.
 const messageSelect = `
 SELECT m.id, m.conversation_id, m.type, m.content, m.client_message_id, m.created_at,
-       s.id, s.username, s.first_name, s.last_name, COALESCE(s.avatar_url, '')
+       s.id, s.username, s.first_name, s.last_name, COALESCE(s.avatar_url, ''),
+       COALESCE((
+           SELECT json_agg(json_build_object('emoji', r.emoji, 'count', r.n, 'user_ids', r.ids)
+                           ORDER BY r.first_at, r.emoji)
+           FROM (
+               SELECT emoji, COUNT(*) AS n,
+                      array_agg(user_id ORDER BY created_at, user_id) AS ids,
+                      MIN(created_at) AS first_at
+               FROM message_reactions
+               WHERE message_id = m.id
+               GROUP BY emoji
+           ) r
+       ), '[]')
 FROM messages m
 LEFT JOIN users s ON s.id = m.sender_id
 `
 
 func scanMessage(row interface{ Scan(...any) error }) (model.Message, error) {
 	var (
-		m      model.Message
-		cid    sql.NullString
-		sender nullUser
+		m         model.Message
+		cid       sql.NullString
+		sender    nullUser
+		reactions []byte
 	)
 	dest := []any{&m.ID, &m.ConversationID, &m.Type, &m.Content, &cid, &m.CreatedAt}
 	dest = append(dest, sender.dest()...)
+	dest = append(dest, &reactions)
 	if err := row.Scan(dest...); err != nil {
+		return m, err
+	}
+	if err := json.Unmarshal(reactions, &m.Reactions); err != nil {
 		return m, err
 	}
 	m.Sender = sender.user()
@@ -253,6 +282,7 @@ func (s *ConversationStore) UnreadCount(ctx context.Context, viewerID int64) (in
 	      WHERE x.conversation_id = me.conversation_id
 	        AND x.id > me.last_read_message_id
 	        AND x.sender_id IS DISTINCT FROM me.user_id
+	        AND x.type = 'text'
 	  )`, viewerID).Scan(&n)
 	return n, err
 }
@@ -498,7 +528,19 @@ func (s *ConversationStore) Send(ctx context.Context, senderID int64, m *model.M
 	return err
 }
 
-func (s *ConversationStore) collectForMembers(ctx context.Context, tx *sql.Tx, conversationID int64) error {
+// collectForMembers nudges everyone still in the conversation, the actor's
+// own other tabs included. Without an explicit event it says "a message",
+// which is what nearly every caller means.
+//
+// collectForMembers huých mọi người còn trong cuộc trò chuyện, kể cả các tab
+// khác của chính người làm. Không truyền sự kiện thì nó báo "có tin nhắn",
+// đúng ý gần như mọi nơi gọi.
+func (s *ConversationStore) collectForMembers(ctx context.Context, tx *sql.Tx, conversationID int64, event ...realtime.Event) error {
+	e := realtime.Event{Kind: realtime.KindMessage, ConversationID: conversationID}
+	if len(event) > 0 {
+		e = event[0]
+	}
+
 	rows, err := tx.QueryContext(ctx, `
 		SELECT user_id FROM conversation_members
 		WHERE conversation_id = $1 AND left_at IS NULL`, conversationID)
@@ -512,7 +554,7 @@ func (s *ConversationStore) collectForMembers(ctx context.Context, tx *sql.Tx, c
 		if err := rows.Scan(&userID); err != nil {
 			return err
 		}
-		collect(ctx, userID, realtime.Event{Kind: realtime.KindMessage, ConversationID: conversationID})
+		collect(ctx, userID, e)
 	}
 	return rows.Err()
 }

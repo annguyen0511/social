@@ -25,6 +25,8 @@ type RepostViewModelResponse Response[repostState]                //@name Repost
 type ConversationViewModelResponse Response[model.Conversation]   //@name ConversationViewModelResponse
 type MessageViewModelResponse Response[model.Message]             //@name MessageViewModelResponse
 type MessagePageViewModelResponse Response[messagePage]           //@name MessagePageViewModelResponse
+type MemberViewModelListResponse Response[[]model.Member]         //@name MemberViewModelListResponse
+type AddMembersViewModelResponse Response[addMembersResult]       //@name AddMembersViewModelResponse
 
 type FeedPostViewModelPagination Pagination[model.FeedPost]         //@name FeedPostViewModelPagination
 type FollowViewModelPagination Pagination[model.Follow]             //@name FollowViewModelPagination

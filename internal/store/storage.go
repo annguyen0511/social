@@ -15,6 +15,10 @@ var (
 	ErrBlocked  = errors.New("a block exists between the two users")
 
 	ErrCannotMessage = errors.New("you can only message people who follow you back")
+	ErrNotGroup      = errors.New("this is not a group conversation")
+	ErrNotOwner      = errors.New("only the group's owner can do that")
+	ErrGroupFull     = errors.New("a group holds at most 20 people")
+	ErrGroupEmpty    = errors.New("a group needs at least one other person")
 
 	ErrDuplicateEmail    = errors.New("a user with that email already exists")
 	ErrDuplicateUsername = errors.New("a user with that username already exists")
@@ -68,6 +72,17 @@ type Storage struct {
 		Send(ctx context.Context, senderID int64, m *model.Message) error
 		Messages(ctx context.Context, conversationID, before, after int64, limit int) ([]model.Message, bool, error)
 		MarkRead(ctx context.Context, viewerID, conversationID, messageID int64) error
+		GetMessage(ctx context.Context, conversationID, messageID int64) (*model.Message, error)
+
+		CreateGroup(ctx context.Context, creatorID int64, name string, memberIDs []int64) (int64, error)
+		Rename(ctx context.Context, actorID, conversationID int64, name string) error
+		Members(ctx context.Context, conversationID int64) ([]model.Member, error)
+		AddMembers(ctx context.Context, actorID, conversationID int64, userIDs []int64) (int, error)
+		RemoveMember(ctx context.Context, actorID, conversationID, userID int64) error
+		Leave(ctx context.Context, actorID, conversationID int64) error
+
+		React(ctx context.Context, actorID, conversationID, messageID int64, emoji string) error
+		Unreact(ctx context.Context, actorID, conversationID, messageID int64) error
 	}
 
 	Comment interface {

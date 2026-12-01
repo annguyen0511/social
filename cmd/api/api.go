@@ -255,13 +255,22 @@ func (app *application) mount() *chi.Mux {
 				r.Get("/", app.listConversationsHandler)
 				r.Get("/unread-count", app.unreadConversationsHandler)
 				r.Post("/direct", app.openDirectConversationHandler)
+				r.Post("/group", app.createGroupHandler)
 				r.Route("/{conversationID}", func(r chi.Router) {
 					r.Use(app.conversationContextMiddleware)
 
 					r.Get("/", app.getConversationHandler)
+					r.Patch("/", app.renameConversationHandler)
 					r.Get("/messages", app.listMessagesHandler)
 					r.Post("/messages", app.sendMessageHandler)
+					r.Get("/messages/{messageID}", app.getMessageHandler)
+					r.Put("/messages/{messageID}/reaction", app.reactHandler)
+					r.Delete("/messages/{messageID}/reaction", app.unreactHandler)
 					r.Put("/read", app.readConversationHandler)
+					r.Get("/members", app.listMembersHandler)
+					r.Post("/members", app.addMembersHandler)
+					r.Delete("/members/{userID}", app.removeMemberHandler)
+					r.Post("/leave", app.leaveConversationHandler)
 				})
 			})
 

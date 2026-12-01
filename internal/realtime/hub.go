@@ -24,6 +24,17 @@ const (
 	KindNotification = "notification"
 	KindFeed         = "feed"
 	KindMessage      = "message"
+
+	// A reaction changed on a message that may be anywhere in the history,
+	// not only at the end. KindMessage alone would not do: the client
+	// catches up by asking for what came after the newest message it holds,
+	// and a reaction on an older one is never in that answer.
+	//
+	// Một reaction vừa đổi trên một tin có thể nằm ở bất cứ đâu trong lịch
+	// sử, không riêng gì cuối cùng. Chỉ KindMessage thì không đủ: client bắt
+	// kịp bằng cách hỏi những gì tới sau tin mới nhất nó đang giữ, mà reaction
+	// trên một tin cũ hơn không bao giờ nằm trong câu trả lời đó.
+	KindReaction = "reaction"
 )
 
 type Event struct {
@@ -39,6 +50,10 @@ type Event struct {
 	// chỉ để biết cuộc nào vừa có tin. Nó không làm lộ gì — người nhận duy
 	// nhất là thành viên của chính cuộc đó.
 	ConversationID int64 `json:"conversation_id,omitempty"`
+
+	// Set only for KindReaction: which message to fetch again.
+	// Chỉ có với KindReaction: tin nào cần tải lại.
+	MessageID int64 `json:"message_id,omitempty"`
 }
 
 // buffer is how many events one connection may fall behind by.
