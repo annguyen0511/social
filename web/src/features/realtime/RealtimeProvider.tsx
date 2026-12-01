@@ -105,7 +105,30 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // would get a 401 without this.
     const source = new EventSource(`${BASE}/v1/events`, { withCredentials: true })
 
-    source.addEventListener('ready', heard)
+    // "ready" tới mỗi lần luồng được mở — lần đầu, và mỗi lần EventSource tự
+    // kết nối lại sau khi rớt mạng hay máy ngủ dậy. Từ lần thứ hai trở đi,
+    // những gì xảy ra trong lúc đứt đã bị lỡ: server không giữ sự kiện cho
+    // người đang mất kết nối. Nên phải tự đi lấy lại, bằng đúng những con trỏ
+    // đã có sẵn.
+    //
+    // "ready" arrives every time the stream opens — the first time, and each
+    // time EventSource reconnects after a dropped network or a laptop waking
+    // up. From the second on, whatever happened during the gap was missed:
+    // the server keeps no events for someone who is not connected. So it has
+    // to be fetched again, with the cursors already at hand.
+    let opened = false
+    source.addEventListener('ready', () => {
+      heard()
+      if (opened) {
+        void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+        void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+        for (const [key] of queryClient.getQueriesData({ queryKey: ['messages'] })) {
+          const id = key[1]
+          if (typeof id === 'number') catchUp(queryClient, id).catch(() => {})
+        }
+      }
+      opened = true
+    })
     source.addEventListener('ping', heard)
 
     source.addEventListener('notification', () => {
