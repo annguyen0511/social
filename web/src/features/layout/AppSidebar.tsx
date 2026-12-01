@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from 'react'
+import { Fragment, type ComponentType, type ReactNode } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { Compass, Heart, House, LogOut, MessageCircle, Settings, SquarePlus } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -117,45 +117,47 @@ export function AppSidebar({
     <aside
       className={cn(
         'group/rail fixed inset-y-0 left-0 z-30 flex w-16 flex-col gap-1 overflow-hidden',
-        'border-r border-border bg-background px-2 py-4',
+        'border-r border-border bg-background px-2 py-4 text-foreground',
         'transition-[width,box-shadow] duration-200 hover:w-60 hover:shadow-lg',
         'focus-within:w-60 focus-within:shadow-lg',
-
-        // `dark` cùng `rail-surface`: cái thứ nhất bật các biến thể dark:
-        // cho mọi thứ bên trong, cái thứ hai thay bảng màu xám trung tính
-        // bằng xanh navy. Thiếu `dark` thì những component dùng dark: — như
-        // Skeleton — sẽ vẽ phiên bản dành cho nền sáng lên một mặt tối.
-        //
-        // `dark` together with `rail-surface`: the first switches on the
-        // dark: variants for everything inside, the second swaps the
-        // neutral greys for navy. Without `dark`, components that use
-        // dark: — Skeleton among them — would draw their light-surface
-        // version on top of a dark one.
-        'dark rail-surface',
       )}
     >
       {/* Thanh đóng là dấu hiệu, thanh mở là cả logo chữ. Logo chữ bắt đầu
           bằng chính dấu hiệu đó và hai ảnh cùng cao 24px, cùng mép trái với
           cột icon bên dưới, nên lúc chuyển chỉ thấy phần chữ hiện ra.
 
+          Mỗi ảnh có hai bản, đen cho giao diện sáng và trắng cho giao diện
+          tối, vì logo là ảnh chứ không phải chữ nên không tự đổi màu theo.
+
           The closed rail shows the mark, the open one the full lockup. The
           lockup starts with that same mark, and both are 24px tall on the
-          icon column's left edge, so the swap reads as the words appearing. */}
+          icon column's left edge, so the swap reads as the words appearing.
+
+          Each comes in two, black for the light theme and white for the dark
+          one, since a picture does not follow the text colour on its own. */}
       <Link to="/" aria-label="kanu-social" className="relative mb-4 block h-11 shrink-0 rounded-lg">
-        <img
-          src="/brand-icon.png"
-          alt=""
-          width={24}
-          height={25}
-          className={cn('absolute top-2.5 left-3 h-6 w-auto', fadeOut)}
-        />
-        <img
-          src="/brand-lockup.png"
-          alt=""
-          width={178}
-          height={24}
-          className={cn('absolute top-2.5 left-3 h-6 w-auto max-w-none', fadeIn)}
-        />
+        {(['black', 'white'] as const).map((ink) => (
+          <Fragment key={ink}>
+            <img
+              src={`/brand-icon-${ink}.png`}
+              alt=""
+              width={24}
+              height={25}
+              className={cn('absolute top-2.5 left-3 h-6 w-auto', ink === 'black' ? 'dark:hidden' : 'hidden dark:block', fadeOut)}
+            />
+            <img
+              src={`/brand-lockup-${ink}.png`}
+              alt=""
+              width={178}
+              height={24}
+              className={cn(
+                'absolute top-2.5 left-3 h-6 w-auto max-w-none',
+                ink === 'black' ? 'dark:hidden' : 'hidden dark:block',
+                fadeIn,
+              )}
+            />
+          </Fragment>
+        ))}
       </Link>
 
       <nav className="flex flex-1 flex-col gap-1">

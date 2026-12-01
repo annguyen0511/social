@@ -129,33 +129,3 @@
     }
 }
 
-/*
-  Thanh điều hướng là một mặt tối riêng, không đi theo giao diện sáng/tối của
-  trang. Đó là chủ đích: nó đóng khung ứng dụng chứ không phải là một phần
-  của nội dung, và một dải màu đậm cố định bên trái là cách Discord, Slack và
-  Linear đều phân tách hai thứ đó.
-
-  Khai báo bằng chính các token sẵn có chứ không phải lớp tiện ích riêng, nên
-  mọi thứ bên trong — bg-muted lúc rê chuột, text-muted-foreground, border —
-  tự chuyển sang bảng màu này mà không phải sửa chỗ nào. Phải đặt SAU .dark
-  thì mới ghi đè được, vì hai bên cùng độ ưu tiên một lớp.
-
-  The navigation rail is its own dark surface and does not follow the page's
-  light or dark theme. That is deliberate: it frames the app rather than
-  being part of its content, and a fixed dark band down the left is how
-  Discord, Slack and Linear all draw that line.
-
-  Declared through the existing tokens rather than as bespoke utilities, so
-  everything inside — bg-muted on hover, text-muted-foreground, the border —
-  moves to this palette with nothing else to change. It has to come AFTER
-  .dark to win, since both are single-class selectors.
-*/
-.rail-surface {
-    --background: oklch(0.217 0.019 242.1);
-    --foreground: oklch(0.944 0.009 247.9);
-    --muted: oklch(0.270 0.025 244.0);
-    --muted-foreground: oklch(0.670 0.023 246.0);
-    --accent: oklch(0.334 0.030 246.8);
-    --accent-foreground: oklch(0.944 0.009 247.9);
-    --border: oklch(0.302 0.023 240.9);
-}
