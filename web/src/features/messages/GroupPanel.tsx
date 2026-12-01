@@ -24,6 +24,7 @@ import { del, get, patch, post } from '../../api/client'
 import type { Conversation, Member, MentionedUser } from '../../api/types'
 import { UserAvatar } from '../users/UserAvatar'
 import { membersKey } from './cache'
+import { OnlineDot } from './OnlineDot'
 import { PeoplePicker } from './PeoplePicker'
 
 const MAX_MEMBERS = 20
@@ -186,7 +187,10 @@ export function GroupPanel({
           <ul className="space-y-1">
             {list.map((m) => (
               <li key={m.id} className="flex items-center gap-3 rounded-lg p-1.5">
-                <UserAvatar user={m} className="size-9" />
+                <span className="relative shrink-0">
+                  <UserAvatar user={m} className="size-9" />
+                  {m.online && <OnlineDot className="size-2.5" />}
+                </span>
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-1.5 truncate text-sm font-medium">
                     {m.first_name} {m.last_name}

@@ -14,6 +14,7 @@ import { UserAvatar } from '../users/UserAvatar'
 import { conversationTitle } from './cache'
 import { CreateGroupDialog } from './CreateGroupDialog'
 import { GroupAvatar } from './GroupAvatar'
+import { OnlineDot } from './OnlineDot'
 
 const PAGE_SIZE = 20
 
@@ -140,7 +141,9 @@ function Row({ conversation: c, active, meID }: { conversation: Conversation; ac
         : c.type === 'group'
           ? `${last.sender?.first_name ?? 'Ai đó'}: `
           : ''
-  const preview = last ? `${who}${last.content}` : 'Chưa có tin nhắn'
+  // Tin chỉ có ảnh thì không có chữ nào để trích.
+  // A picture sent on its own has no text to quote.
+  const preview = last ? `${who}${last.content || '📷 Ảnh'}` : 'Chưa có tin nhắn'
 
   return (
     <li>
@@ -155,7 +158,10 @@ function Row({ conversation: c, active, meID }: { conversation: Conversation; ac
         {c.type === 'group' ? (
           <GroupAvatar className="size-11" />
         ) : c.peer ? (
-          <UserAvatar user={c.peer} className="size-11 shrink-0" />
+          <span className="relative shrink-0">
+            <UserAvatar user={c.peer} className="size-11" />
+            {c.peer_online && <OnlineDot />}
+          </span>
         ) : (
           <span className="grid size-11 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
             ?

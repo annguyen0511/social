@@ -44,9 +44,24 @@ type Realtime = {
   // Whether the event stream is actually getting through. false until the
   // first event is heard, and false again after STALL_MS of silence.
   live: boolean
+
+  // Ai đang gõ trong từng cuộc trò chuyện, theo id cuộc trò chuyện. Mỗi người
+  // tự biến mất sau TYPING_MS nếu không gõ tiếp.
+  //
+  // Who is typing in each conversation, keyed by conversation id. Each one
+  // drops out after TYPING_MS unless they keep typing.
+  typing: Record<number, number[]>
 }
 
+// Client gửi "đang gõ" tối đa mỗi 3 giây khi còn gõ; 5 giây không nghe gì
+// thì coi như đã ngừng.
+//
+// A client sends "typing" at most every 3 seconds while it keeps typing; 5
+// seconds without hearing it means they stopped.
+const TYPING_MS = 5_000
+
 export const RealtimeContext = createContext<Realtime>({
+  typing: {},
   newPosts: 0,
   clearNewPosts: () => {},
   live: false,
@@ -82,6 +97,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const [newPosts, setNewPosts] = useState(0)
   const [live, setLive] = useState(false)
   const stall = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [typing, setTyping] = useState<Record<number, number[]>>({})
+  const typingTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
 
   useEffect(() => {
     // Mọi sự kiện, ping cũng vậy, là bằng chứng luồng đang tới nơi. onopen
@@ -131,6 +148,35 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     })
     source.addEventListener('ping', heard)
 
+    source.addEventListener('read', () => {
+      heard()
+      // Vị trí đã đọc của ai đó vừa đổi: số chưa đọc của mình, và dấu "đã
+      // xem" mà danh sách thành viên vẽ ra, đều nằm dưới ['conversations'].
+      //
+      // Someone's read position moved: one's own unread counts and the "seen"
+      // marks drawn from the member list both live under ['conversations'].
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+    })
+
+    source.addEventListener('typing', (event) => {
+      heard()
+      const { conversation_id: c, user_id: u } = JSON.parse(event.data) as {
+        conversation_id: number
+        user_id: number
+      }
+      setTyping((all) => (all[c]?.includes(u) ? all : { ...all, [c]: [...(all[c] ?? []), u] }))
+
+      const key = `${c}:${u}`
+      clearTimeout(typingTimers.current.get(key))
+      typingTimers.current.set(
+        key,
+        setTimeout(() => {
+          typingTimers.current.delete(key)
+          setTyping((all) => ({ ...all, [c]: (all[c] ?? []).filter((x) => x !== u) }))
+        }, TYPING_MS),
+      )
+    })
+
     source.addEventListener('notification', () => {
       heard()
       // Chỉ huỷ hiệu lực, không tự tải lại ngay: TanStack Query sẽ tải lại
@@ -167,6 +213,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
       const { conversation_id } = JSON.parse(event.data) as { conversation_id?: number }
       if (conversation_id) {
+        // Có tin mới thì thôi hiện "đang gõ": thường chính người đó vừa gửi.
+        // Nếu họ vẫn gõ tiếp, cú huých kế tiếp sẽ hiện lại trong vài giây.
+        //
+        // A new message ends "typing": usually that person just sent it. If
+        // they carry on typing, the next nudge brings it back in seconds.
+        setTyping((all) => (all[conversation_id]?.length ? { ...all, [conversation_id]: [] } : all))
+
         // Hỏng thì thôi: lần huých sau, hoặc lần tải lại khi quay về tab,
         // sẽ bù vào.
         // A failure is let go: the next nudge, or the refetch on returning
@@ -198,14 +251,17 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // No onerror handling needed: EventSource reconnects on its own. It
     // only gives up on an outright refusal such as a 401 — and by then
     // AppLayout has already spotted the dead session through its own query.
+    const timers = typingTimers.current
     return () => {
       source.close()
       clearTimeout(stall.current)
+      timers.forEach(clearTimeout)
+      timers.clear()
     }
   }, [queryClient])
 
   return (
-    <RealtimeContext.Provider value={{ newPosts, clearNewPosts: () => setNewPosts(0), live }}>
+    <RealtimeContext.Provider value={{ newPosts, clearNewPosts: () => setNewPosts(0), live, typing }}>
       {children}
     </RealtimeContext.Provider>
   )

@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Loader2, RotateCw, SendHorizontal } from 'lucide-react'
+import { ArrowLeft, CornerUpLeft, ImagePlus, Loader2, RotateCw, SendHorizontal, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from 'cn'
-import { HttpError, del, get, post, put } from '../../api/client'
+import { HttpError, assetUrl, del, get, post, postForm, put } from '../../api/client'
 import type { Conversation, Member, Message, MessagePage, User } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
 import { useRealtime } from '../realtime/RealtimeProvider'
@@ -24,6 +24,7 @@ import {
 } from './cache'
 import { GroupAvatar } from './GroupAvatar'
 import { GroupPanel } from './GroupPanel'
+import { OnlineDot } from './OnlineDot'
 import { ReactionPicker } from './ReactionPicker'
 
 const MAX_LENGTH = 4000
@@ -36,6 +37,10 @@ const MAX_LENGTH = 4000
 // only asks for what came after the last message.
 const FALLBACK_CATCH_UP_MS = 4_000
 
+// "Đang gõ" được gửi tối đa một lần mỗi chừng này trong lúc còn gõ.
+// "Typing" is sent at most once per this long while typing goes on.
+const TYPING_EVERY_MS = 3_000
+
 // Một tin đã bấm gửi mà server chưa xác nhận. Giữ ngoài cache của query vì
 // nó chưa có id, mà mọi thứ trong cache đều được sắp và khử trùng theo id.
 //
@@ -45,13 +50,32 @@ const FALLBACK_CATCH_UP_MS = 4_000
 type Pending = {
   clientID: string
   content: string
+  replyTo?: Message
+  file?: File
+  // URL tạm để xem trước ảnh trước khi server trả về bản thật.
+  // A temporary URL to preview a picture before the server returns the real one.
+  preview?: string
   error?: string
 }
+
+// Đoạn trích ngắn của một tin, dùng chung cho ô "đang trả lời" và phần trích
+// dẫn trong bong bóng.
+//
+// A short excerpt of a message, shared by the "replying to" bar and the quote
+// inside a bubble.
+function snippet(content: string, hasImage: boolean) {
+  if (content) return content
+  return hasImage ? '📷 Ảnh' : ''
+}
+
+const displayName = (u: Pick<User, 'first_name' | 'last_name'> | null) =>
+  u ? `${u.first_name} ${u.last_name}` : 'Người dùng đã bị xóa'
 
 export function ChatThread({ conversationID }: { conversationID: number }) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<Pending[]>([])
   const [panelOpen, setPanelOpen] = useState(false)
+  const [replyTo, setReplyTo] = useState<Message | null>(null)
 
   const me = useQuery({
     queryKey: ['users', 'me'],
@@ -62,6 +86,13 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
     queryKey: ['conversations', conversationID],
     queryFn: ({ signal }) => get<Conversation>(`/v1/conversations/${conversationID}`, signal),
     retry: (count, error) => !(error instanceof HttpError && error.status === 404) && count < 2,
+    // Trạng thái online không có sự kiện riêng: hỏi lại mỗi phút là đủ cho
+    // một dấu chấm xanh, và rẻ hơn nhiều so với báo mỗi lần ai đó mở/đóng tab.
+    //
+    // Being online has no event of its own: asking once a minute is enough
+    // for a green dot, and far cheaper than announcing every tab opened or
+    // closed.
+    refetchInterval: 60_000,
   })
 
   const thread = useInfiniteQuery({
@@ -80,11 +111,13 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
 
   const messages = flatten(thread.data)
 
-  // Tên của từng thành viên, để hàng reaction nói được ai đã bấm. Người đã
-  // rời nhóm không còn trong danh sách và hiện thành "ai đó".
+  // Danh sách thành viên cho hai việc: tên của ai đã react, và mỗi người đã
+  // đọc tới đâu. Người đã rời nhóm không còn trong danh sách và hiện thành
+  // "ai đó".
   //
-  // Each member's name, so a reaction row can say who pressed it. Someone who
-  // has left is no longer listed and shows as "someone".
+  // The member list serves two things: the names behind reactions, and how
+  // far each person has read. Someone who has left is no longer listed and
+  // shows as "someone".
   const members = useQuery({
     queryKey: membersKey(conversationID),
     queryFn: ({ signal }) => get<Member[]>(`/v1/conversations/${conversationID}/members`, signal),
@@ -93,6 +126,10 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
   const names = new Map((members.data ?? []).map((m) => [m.id, `${m.first_name} ${m.last_name}`]))
   const meID = me.data?.id
   const group = conversation.data?.type === 'group'
+  const seen = seenMarks(messages, members.data ?? [], meID, group)
+
+  const { live, typing } = useRealtime()
+  const typers = (typing[conversationID] ?? []).filter((id) => id !== meID)
 
   // Bấm lại đúng emoji mình đã chọn là gỡ nó đi; bấm emoji khác là đổi.
   // Pressing the emoji you already chose takes it back; another one swaps.
@@ -119,7 +156,6 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
 
   useMarkRead(conversationID, conversation.data, messages.at(-1)?.id)
 
-  const { live } = useRealtime()
   useEffect(() => {
     if (live || !thread.isSuccess) return
     const timer = setInterval(() => {
@@ -133,12 +169,24 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
   const send = async (p: Pending) => {
     setPending((list) => list.map((x) => (x.clientID === p.clientID ? { ...x, error: undefined } : x)))
     try {
-      const sent = await post<Message>(`/v1/conversations/${conversationID}/messages`, {
-        content: p.content,
-        client_message_id: p.clientID,
-      })
+      let sent: Message
+      if (p.file) {
+        const form = new FormData()
+        form.append('image', p.file)
+        form.append('client_message_id', p.clientID)
+        if (p.content) form.append('content', p.content)
+        if (p.replyTo) form.append('reply_to_id', String(p.replyTo.id))
+        sent = await postForm<Message>(`/v1/conversations/${conversationID}/messages/image`, form)
+      } else {
+        sent = await post<Message>(`/v1/conversations/${conversationID}/messages`, {
+          content: p.content,
+          client_message_id: p.clientID,
+          ...(p.replyTo ? { reply_to_id: p.replyTo.id } : {}),
+        })
+      }
       appendMessages(queryClient, conversationID, [sent])
       setPending((list) => list.filter((x) => x.clientID !== p.clientID))
+      if (p.preview) URL.revokeObjectURL(p.preview)
       // Luồng sự kiện cũng sẽ báo việc này, nhưng nếu nó đang chết thì hộp
       // thư vẫn phải đưa cuộc này lên đầu.
       // The event stream reports this too, but if it is down the inbox
@@ -156,6 +204,13 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
         void queryClient.invalidateQueries({ queryKey: ['conversations', conversationID] })
       }
     }
+  }
+
+  const enqueue = (p: Omit<Pending, 'clientID'>) => {
+    const full = { ...p, clientID: newClientID(), replyTo: replyTo ?? undefined }
+    setPending((list) => [...list, full])
+    setReplyTo(null)
+    void send(full)
   }
 
   if (conversation.isError) {
@@ -219,7 +274,9 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
           ) : (
             <ol className="space-y-1">
               {messages.map((m, i) => {
-                if (m.type === 'system') return <SystemLine key={m.id} message={m} />
+                if (m.type === 'system') {
+                  return <SystemLine key={m.id} message={m} seenBy={seen.get(m.id)} />
+                }
 
                 // Một "chuỗi" là các tin liền nhau của cùng một người, ngắt bởi
                 // người khác hoặc bởi một dòng hệ thống.
@@ -247,7 +304,10 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
                     showSender={group && !sameAsPrev}
                     meID={meID}
                     names={names}
+                    seenBy={seen.get(m.id)}
+                    direct={!group}
                     onReact={(emoji) => void react(m, emoji)}
+                    onReply={() => setReplyTo(m)}
                   />
                 )
               })}
@@ -259,16 +319,67 @@ export function ChatThread({ conversationID }: { conversationID: number }) {
         </div>
       </div>
 
+      <TypingLine typers={typers} names={names} />
+
       <Composer
+        conversationID={conversationID}
         conversation={conversation.data}
-        onSend={(content) => {
-          const p = { clientID: newClientID(), content }
-          setPending((list) => [...list, p])
-          void send(p)
-        }}
+        replyTo={replyTo}
+        onCancelReply={() => setReplyTo(null)}
+        onSend={(content) => enqueue({ content })}
+        onSendImage={(file, content) => enqueue({ content, file, preview: URL.createObjectURL(file) })}
       />
     </div>
   )
+}
+
+/**
+ * Works out under which message each person's "seen" mark goes.
+ *
+ * Everyone's mark sits under the newest loaded message they have read. In a
+ * direct chat only the other person's mark is drawn, and only under one's
+ * own latest message — "Đã xem", the way every chat app says it. In a group
+ * each reader gets a small avatar at their position, except under their own
+ * message, where it would say nothing.
+ *
+ * Tính xem dấu "đã xem" của từng người nằm dưới tin nào.
+ *
+ * Dấu của mỗi người nằm dưới tin mới nhất (trong số đã tải) mà họ đã đọc.
+ * Trong chat 1-1 chỉ vẽ dấu của người kia, và chỉ dưới tin mới nhất của chính
+ * mình — "Đã xem", như mọi ứng dụng chat. Trong nhóm, mỗi người đã đọc có một
+ * avatar nhỏ ở vị trí của họ, trừ dưới tin của chính họ, nơi nó chẳng nói lên
+ * điều gì.
+ */
+function seenMarks(messages: Message[], members: Member[], meID: number | undefined, group: boolean) {
+  const marks = new Map<number, Member[]>()
+  if (meID === undefined || messages.length === 0) return marks
+
+  if (!group) {
+    const peer = members.find((m) => m.id !== meID)
+    const mine = [...messages].reverse().find((m) => m.sender?.id === meID)
+    // Chỉ khi tin của mình là tin cuối cùng: có tin của người kia sau đó thì
+    // việc họ đã xem là hiển nhiên.
+    // Only when one's own message is the last: a reply from the other person
+    // after it makes "seen" obvious.
+    if (peer && mine && mine.id === messages.at(-1)?.id && peer.last_read_message_id >= mine.id) {
+      marks.set(mine.id, [peer])
+    }
+    return marks
+  }
+
+  for (const member of members) {
+    if (member.id === meID) continue
+    let at: Message | undefined
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].id <= member.last_read_message_id) {
+        at = messages[i]
+        break
+      }
+    }
+    if (!at || at.sender?.id === member.id) continue
+    marks.set(at.id, [...(marks.get(at.id) ?? []), member])
+  }
+  return marks
 }
 
 /**
@@ -324,10 +435,15 @@ function Header({ conversation, onOpenPanel }: { conversation?: Conversation; on
         </>
       ) : conversation.peer ? (
         <Link to={`/users/${conversation.peer.id}`} className="flex min-w-0 items-center gap-3 hover:opacity-80">
-          <UserAvatar user={conversation.peer} className="size-9" />
+          <span className="relative shrink-0">
+            <UserAvatar user={conversation.peer} className="size-9" />
+            {conversation.peer_online && <OnlineDot />}
+          </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">{conversationTitle(conversation)}</p>
-            <p className="truncate text-xs text-muted-foreground">@{conversation.peer.username}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {conversation.peer_online ? 'Đang hoạt động' : `@${conversation.peer.username}`}
+            </p>
           </div>
         </Link>
       ) : conversation.type === 'group' ? (
@@ -351,12 +467,26 @@ function Header({ conversation, onOpenPanel }: { conversation?: Conversation; on
   )
 }
 
-function SystemLine({ message }: { message: Message }) {
+function SystemLine({ message, seenBy }: { message: Message; seenBy?: Member[] }) {
   return (
-    <li className="my-3 px-6 text-center text-xs text-muted-foreground" title={formatDateTime(message.created_at)}>
-      {message.content}
+    <li className="my-3 px-6 text-center text-xs text-muted-foreground">
+      <span title={formatDateTime(message.created_at)}>{message.content}</span>
+      {seenBy && <SeenAvatars members={seenBy} className="mt-1 justify-center" />}
     </li>
   )
+}
+
+// Một tin được nhảy tới khi bấm vào phần trích dẫn của nó, rồi nháy sáng một
+// chút để mắt tìm ra. Tin chưa được tải (nằm xa hơn trong lịch sử) thì thôi.
+//
+// The message a quote points at is scrolled to, then briefly lit so the eye
+// finds it. One that is not loaded yet, further back in history, is left be.
+function jumpTo(messageID: number) {
+  const el = document.getElementById(`message-${messageID}`)
+  if (!el) return
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el.classList.add('animate-pulse')
+  setTimeout(() => el.classList.remove('animate-pulse'), 1500)
 }
 
 function Bubble({
@@ -366,7 +496,10 @@ function Bubble({
   showSender,
   meID,
   names,
+  seenBy,
+  direct,
   onReact,
+  onReply,
 }: {
   message: Message
   mine: boolean
@@ -374,32 +507,91 @@ function Bubble({
   showSender: boolean
   meID?: number
   names: Map<number, string>
+  seenBy?: Member[]
+  direct: boolean
   onReact: (emoji: string) => void
+  onReply: () => void
 }) {
   const sender = message.sender
   const myEmoji = message.reactions.find((r) => meID !== undefined && r.user_ids.includes(meID))?.emoji
+  const reply = message.reply_to
+  const image = message.image
 
   return (
-    <li className={cn('group/bubble flex flex-col', mine ? 'items-end' : 'items-start', lastOfRun && 'mb-2')}>
+    <li
+      id={`message-${message.id}`}
+      className={cn('group/bubble flex flex-col', mine ? 'items-end' : 'items-start', lastOfRun && 'mb-2')}
+    >
       {showSender && !mine && (
         <span className="mt-2 mb-0.5 flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
           {sender && <UserAvatar user={sender} className="size-4 text-[8px]" />}
-          {sender ? `${sender.first_name} ${sender.last_name}` : 'Người dùng đã bị xóa'}
+          {displayName(sender)}
         </span>
       )}
 
-      <div className={cn('flex max-w-[75%] items-center gap-1', mine && 'flex-row-reverse')}>
-        <p
-          title={formatDateTime(message.created_at)}
+      {reply && (
+        <button
+          type="button"
+          onClick={() => jumpTo(reply.id)}
           className={cn(
-            'min-w-0 rounded-2xl px-3.5 py-2 text-sm break-words whitespace-pre-wrap',
-            mine ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground',
+            'mb-0.5 max-w-[70%] truncate rounded-xl border-l-2 border-primary/50 bg-muted/50 px-2.5 py-1 text-left text-xs text-muted-foreground hover:bg-muted',
+          )}
+          title="Xem tin gốc"
+        >
+          <CornerUpLeft className="mr-1 inline size-3" />
+          {displayName(reply.sender)}: {snippet(reply.content, reply.has_image)}
+        </button>
+      )}
+
+      <div className={cn('flex max-w-[75%] items-center gap-1', mine && 'flex-row-reverse')}>
+        <div className={cn('flex min-w-0 flex-col gap-1', mine ? 'items-end' : 'items-start')}>
+          {image && (
+            <a href={assetUrl(image.url)} target="_blank" rel="noreferrer" title={formatDateTime(message.created_at)}>
+              {/* width/height có sẵn để trình duyệt chừa đúng chỗ trước khi ảnh
+                  tải xong, nên khung chat không nhảy.
+                  width/height let the browser reserve the space before the
+                  picture arrives, so the chat does not jump. */}
+              <img
+                src={assetUrl(image.url)}
+                width={image.width}
+                height={image.height}
+                alt=""
+                loading="lazy"
+                className="h-auto max-h-80 w-auto max-w-[min(260px,100%)] rounded-2xl border border-border object-cover"
+              />
+            </a>
+          )}
+          {message.content && (
+            <p
+              title={formatDateTime(message.created_at)}
+              className={cn(
+                'min-w-0 rounded-2xl px-3.5 py-2 text-sm break-words whitespace-pre-wrap',
+                mine ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground',
+              )}
+            >
+              {message.content}
+            </p>
+          )}
+        </div>
+
+        {/* Hai nút hành động chỉ hiện khi rê chuột hay focus; màn hình cảm ứng
+            không có hover nên ở đó chúng luôn hiện, chỉ mờ đi.
+
+            The two action buttons only show on hover or focus; a touch screen
+            has no hover, so there they always show, only faded. */}
+        <ReactionPicker myEmoji={myEmoji} align={mine ? 'end' : 'start'} onPick={onReact} />
+        <button
+          type="button"
+          onClick={onReply}
+          aria-label="Trả lời"
+          className={cn(
+            'grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground transition-opacity hover:bg-muted',
+            'opacity-0 group-hover/bubble:opacity-100 focus-visible:opacity-100',
+            '[@media(hover:none)]:opacity-50',
           )}
         >
-          {message.content}
-        </p>
-
-        <ReactionPicker myEmoji={myEmoji} align={mine ? 'end' : 'start'} onPick={onReact} />
+          <CornerUpLeft className="size-4" />
+        </button>
       </div>
 
       {message.reactions.length > 0 && (
@@ -435,34 +627,70 @@ function Bubble({
         <span className="mt-1 px-1 text-[11px] text-muted-foreground">
           {!mine && !message.sender && 'Người dùng đã bị xóa · '}
           {formatDateTime(message.created_at)}
+          {direct && seenBy && ' · Đã xem'}
         </span>
       )}
+      {direct && seenBy && !lastOfRun && <span className="px-1 text-[11px] text-muted-foreground">Đã xem</span>}
+      {!direct && seenBy && <SeenAvatars members={seenBy} className={mine ? 'justify-end' : 'justify-start'} />}
     </li>
+  )
+}
+
+// Avatar nhỏ của những người đã đọc tới đúng tin này. Quá năm người thì gộp
+// phần còn lại thành "+n" để hàng không tràn.
+//
+// Small avatars of those who have read up to exactly this message. Past five,
+// the rest fold into "+n" so the row does not overflow.
+function SeenAvatars({ members, className }: { members: Member[]; className?: string }) {
+  const shown = members.slice(0, 5)
+  const rest = members.length - shown.length
+  return (
+    <div
+      className={cn('mt-0.5 flex items-center gap-0.5 px-1', className)}
+      title={`Đã xem: ${members.map((m) => `${m.first_name} ${m.last_name}`).join(', ')}`}
+    >
+      {shown.map((m) => (
+        <UserAvatar key={m.id} user={m} className="size-4 text-[7px]" />
+      ))}
+      {rest > 0 && <span className="text-[10px] text-muted-foreground">+{rest}</span>}
+    </div>
   )
 }
 
 function PendingBubble({ pending, onRetry }: { pending: Pending; onRetry: () => void }) {
   return (
-    <li className="mb-2 flex flex-col items-end">
-      <p
-        className={cn(
-          'max-w-[75%] rounded-2xl bg-primary px-3.5 py-2 text-sm break-words whitespace-pre-wrap text-primary-foreground',
-          pending.error ? 'opacity-50' : 'opacity-70',
-        )}
-      >
-        {pending.content}
-      </p>
+    <li className="mb-2 flex flex-col items-end gap-1">
+      {pending.preview && (
+        <img
+          src={pending.preview}
+          alt=""
+          className={cn(
+            'max-h-80 max-w-[min(260px,75%)] rounded-2xl border border-border object-cover',
+            pending.error ? 'opacity-50' : 'opacity-70',
+          )}
+        />
+      )}
+      {pending.content && (
+        <p
+          className={cn(
+            'max-w-[75%] rounded-2xl bg-primary px-3.5 py-2 text-sm break-words whitespace-pre-wrap text-primary-foreground',
+            pending.error ? 'opacity-50' : 'opacity-70',
+          )}
+        >
+          {pending.content}
+        </p>
+      )}
       {pending.error ? (
         <button
           type="button"
           onClick={onRetry}
-          className="mt-1 flex items-center gap-1 px-1 text-[11px] text-destructive hover:underline"
+          className="flex items-center gap-1 px-1 text-[11px] text-destructive hover:underline"
         >
           <RotateCw className="size-3" />
           {pending.error} · Thử lại
         </button>
       ) : (
-        <span className="mt-1 flex items-center gap-1 px-1 text-[11px] text-muted-foreground">
+        <span className="flex items-center gap-1 px-1 text-[11px] text-muted-foreground">
           <Loader2 className="size-3 animate-spin" />
           Đang gửi
         </span>
@@ -471,8 +699,48 @@ function PendingBubble({ pending, onRetry }: { pending: Pending; onRetry: () => 
   )
 }
 
-function Composer({ conversation, onSend }: { conversation?: Conversation; onSend: (content: string) => void }) {
+// "An đang nhập…", "An và Bình đang nhập…", "Nhiều người đang nhập…". Chiếm
+// sẵn một dòng cố định để khung chat không nhảy lên xuống mỗi lần ai đó bắt
+// đầu hay ngừng gõ.
+//
+// "An is typing…", "An and Bình are typing…", "Several people are typing…".
+// It keeps a fixed line reserved so the chat does not jump up and down every
+// time someone starts or stops.
+function TypingLine({ typers, names }: { typers: number[]; names: Map<number, string> }) {
+  const who = typers.map((id) => names.get(id)?.split(' ').at(-1) ?? 'Ai đó')
+  const text =
+    who.length === 0
+      ? ''
+      : who.length === 1
+        ? `${who[0]} đang nhập…`
+        : who.length === 2
+          ? `${who[0]} và ${who[1]} đang nhập…`
+          : 'Nhiều người đang nhập…'
+  return (
+    <p className="h-5 truncate px-4 text-xs text-muted-foreground" aria-live="polite">
+      {text}
+    </p>
+  )
+}
+
+function Composer({
+  conversationID,
+  conversation,
+  replyTo,
+  onCancelReply,
+  onSend,
+  onSendImage,
+}: {
+  conversationID: number
+  conversation?: Conversation
+  replyTo: Message | null
+  onCancelReply: () => void
+  onSend: (content: string) => void
+  onSendImage: (file: File, content: string) => void
+}) {
   const [content, setContent] = useState('')
+  const lastTyping = useRef(0)
+  const fileInput = useRef<HTMLInputElement>(null)
   const trimmed = content.trim()
   const ready = trimmed.length > 0 && trimmed.length <= MAX_LENGTH
 
@@ -493,6 +761,22 @@ function Composer({ conversation, onSend }: { conversation?: Conversation; onSen
     if (!ready) return
     onSend(trimmed)
     setContent('')
+    lastTyping.current = 0
+  }
+
+  // Báo "đang gõ" khi nội dung đổi, nhưng tối đa một lần mỗi vài giây. Gửi
+  // theo từng phím sẽ là một request mỗi ký tự cho một thứ chỉ sống năm giây.
+  //
+  // Says "typing" as the text changes, but at most once every few seconds.
+  // Sending on every key would be a request per character for something that
+  // lives five seconds.
+  const onChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    setContent(event.target.value)
+    const now = Date.now()
+    if (event.target.value.trim() && now - lastTyping.current > TYPING_EVERY_MS) {
+      lastTyping.current = now
+      void post(`/v1/conversations/${conversationID}/typing`).catch(() => {})
+    }
   }
 
   // Enter gửi, Shift+Enter xuống dòng. isComposing là bắt buộc với tiếng
@@ -508,25 +792,63 @@ function Composer({ conversation, onSend }: { conversation?: Conversation; onSen
       event.preventDefault()
       submit()
     }
+    if (event.key === 'Escape' && replyTo) onCancelReply()
+  }
+
+  // Ảnh gửi đi cùng chữ đang gõ làm chú thích, như các ứng dụng chat khác.
+  // A picture goes out with whatever is typed as its caption, as other chat
+  // apps do.
+  const onPickImage = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    onSendImage(file, trimmed)
+    setContent('')
   }
 
   return (
-    <form onSubmit={submit} className="flex items-end gap-2 border-t border-border px-4 py-3">
-      <Textarea
-        value={content}
-        onChange={(event) => setContent(event.target.value)}
-        onKeyDown={onKeyDown}
-        rows={1}
-        maxLength={MAX_LENGTH}
-        placeholder="Nhập tin nhắn"
-        aria-label="Nhập tin nhắn"
-        disabled={!conversation}
-        className="max-h-40 min-h-9 resize-none"
-        autoFocus
-      />
-      <Button type="submit" size="icon-lg" disabled={!ready || !conversation} aria-label="Gửi">
-        <SendHorizontal />
-      </Button>
-    </form>
+    <div className="border-t border-border">
+      {replyTo && (
+        <div className="flex items-center gap-2 px-4 pt-2 text-xs text-muted-foreground">
+          <CornerUpLeft className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">
+            Đang trả lời <span className="font-medium text-foreground">{displayName(replyTo.sender)}</span>:{' '}
+            {snippet(replyTo.content, !!replyTo.image)}
+          </span>
+          <button type="button" onClick={onCancelReply} aria-label="Huỷ trả lời" className="rounded p-0.5 hover:bg-muted">
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+
+      <form onSubmit={submit} className="flex items-end gap-2 px-4 py-3">
+        <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/gif" hidden onChange={onPickImage} />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          aria-label="Gửi ảnh"
+          disabled={!conversation}
+          onClick={() => fileInput.current?.click()}
+        >
+          <ImagePlus />
+        </Button>
+        <Textarea
+          value={content}
+          onChange={onChange}
+          onKeyDown={onKeyDown}
+          rows={1}
+          maxLength={MAX_LENGTH}
+          placeholder="Nhập tin nhắn"
+          aria-label="Nhập tin nhắn"
+          disabled={!conversation}
+          className="max-h-40 min-h-9 resize-none"
+          autoFocus
+        />
+        <Button type="submit" size="icon-lg" disabled={!ready || !conversation} aria-label="Gửi">
+          <SendHorizontal />
+        </Button>
+      </form>
+    </div>
   )
 }

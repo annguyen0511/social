@@ -299,6 +299,10 @@ export type Conversation = {
   name: string
   peer: User | null
   member_count: number
+  // Người kia trong chat 1-1 có đang mở trang không. Luôn false với nhóm.
+  // Whether the other person in a direct chat has the site open. Always
+  // false for a group.
+  peer_online: boolean
   // Chỉ trưởng nhóm mới xoá được người khác khỏi nhóm.
   // Only a group's owner may remove other people from it.
   my_role: 'owner' | 'member'
@@ -323,6 +327,23 @@ export type Message = {
   client_message_id: string | null
   created_at: string
   reactions: Reaction[]
+  reply_to: ReplyPreview | null
+  image: MessageImage | null
+}
+
+export type ReplyPreview = {
+  id: number
+  sender: User | null
+  type: 'text' | 'system'
+  // Đã cắt còn 140 ký tự. / Already cut to 140 characters.
+  content: string
+  has_image: boolean
+}
+
+export type MessageImage = {
+  url: string
+  width: number
+  height: number
 }
 
 // Hàng reaction nhanh mặc định. Server nhận bất kỳ emoji đơn nào; sáu cái
@@ -341,6 +362,8 @@ export type Reaction = {
 export type Member = User & {
   role: 'owner' | 'member'
   joined_at: string
+  last_read_message_id: number
+  online: boolean
 }
 
 // Phân trang theo con trỏ: mỗi trang cũ trước mới sau, has_more nói còn nữa
