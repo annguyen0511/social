@@ -15,6 +15,7 @@ import { conversationTitle } from './cache'
 import { CreateGroupDialog } from './CreateGroupDialog'
 import { GroupAvatar } from './GroupAvatar'
 import { OnlineDot } from './OnlineDot'
+import { PushButton } from './PushButton'
 
 const PAGE_SIZE = 20
 
@@ -64,6 +65,9 @@ export function ConversationList({ activeID }: { activeID?: number }) {
           <UsersRound />
           Tạo nhóm
         </Button>
+      </div>
+      <div className="flex justify-end px-3 empty:hidden">
+        <PushButton />
       </div>
       <CreateGroupDialog open={creating} onOpenChange={setCreating} />
 

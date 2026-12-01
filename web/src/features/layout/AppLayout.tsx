@@ -1,7 +1,9 @@
 import { Navigate, Outlet, useNavigate } from 'react-router-dom'
+import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, isUnauthorized, post } from '../../api/client'
 import type { User } from '../../api/types'
+import { disablePush, syncPush } from '../messages/push'
 import { ComposerProvider } from '../posts/ComposerProvider'
 import { RealtimeProvider } from '../realtime/RealtimeProvider'
 import { SettingsProvider } from '../settings/SettingsProvider'
@@ -43,8 +45,23 @@ export function AppLayout() {
     queryFn: ({ signal }) => get<User>('/v1/users/me', signal),
   })
 
+  // Đăng ký push của trình duyệt này thuộc về người đang đăng nhập. Gửi lại
+  // mỗi lần tải trang, để nếu một người khác vừa đăng nhập trên cùng máy thì
+  // nó chuyển sang họ.
+  //
+  // This browser's push subscription belongs to whoever is signed in. It is
+  // re-sent on every load, so if someone else has just signed in on the same
+  // machine it moves to them.
+  const signedIn = me.isSuccess
+  useEffect(() => {
+    if (signedIn) void syncPush().catch(() => {})
+  }, [signedIn])
+
   const logout = useMutation({
-    mutationFn: () => post<null>('/v1/authentication/logout'),
+    mutationFn: async () => {
+      await disablePush()
+      return post<null>('/v1/authentication/logout')
+    },
     onSuccess: () => {
       // The cache lives in memory and does not follow the session cookie out.
       // Without this, whoever signs in next on this machine sees the previous
