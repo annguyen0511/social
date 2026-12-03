@@ -11,7 +11,7 @@ export SMTP_PASSWORD=""
 export SENDGRID_API_KEY=""
 # Empty means SMTP_USERNAME, which is the only address Gmail sends as.
 export MAIL_FROM_EMAIL=""
-export MAIL_FROM_NAME="Social Network"
+export MAIL_FROM_NAME="kanu-social"
 export MAIL_SANDBOX="true"
 export FRONTEND_URL="http://localhost:5173"
 export INVITATION_EXP="72h"

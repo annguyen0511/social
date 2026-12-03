@@ -17,7 +17,7 @@ import (
 
 const version = "0.0.1"
 
-//	@title			Social Network API
+//	@title			kanu-social API
 //	@version		0.0.1
 //	@description	API for building social network.
 //	@termsOfService	http://swagger.io/terms/
@@ -67,7 +67,7 @@ func main() {
 			// Mặc định để trống để tên đăng nhập SMTP thế chỗ ở bên dưới:
 			// Gmail chỉ gửi dưới tên tài khoản đã đăng nhập.
 			fromEmail:   env.GetString("MAIL_FROM_EMAIL", ""),
-			fromName:    env.GetString("MAIL_FROM_NAME", "Social Network"),
+			fromName:    env.GetString("MAIL_FROM_NAME", "kanu-social"),
 			frontendURL: env.GetString("FRONTEND_URL", "http://localhost:5173"),
 			sendGrid: sendGridConfig{
 				apiKey: env.GetString("SENDGRID_API_KEY", ""),
