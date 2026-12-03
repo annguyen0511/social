@@ -77,12 +77,11 @@ function iconLink(): HTMLLinkElement {
 let cached: Promise<string | null> | null = null
 
 /**
- * Draws the site icon with a red dot in its top-right corner, as a data URL.
- * The dot has a white ring so it stays visible on both a light and a dark
- * tab strip.
+ * Draws the site icon with a small red dot in its top-right corner, as a
+ * data URL.
  *
- * Vẽ icon của trang với một chấm đỏ ở góc trên bên phải, dưới dạng data URL.
- * Chấm có viền trắng để thấy rõ trên cả thanh tab sáng lẫn tối.
+ * Vẽ icon của trang với một chấm đỏ nhỏ ở góc trên bên phải, dưới dạng data
+ * URL.
  */
 function badged(src: string): Promise<string | null> {
   cached ??= new Promise((resolve) => {
@@ -95,13 +94,9 @@ function badged(src: string): Promise<string | null> {
       if (!ctx) return resolve(null)
       ctx.drawImage(img, 0, 0, size, size)
 
-      const r = size * 0.22
-      const cx = size - r - 2
-      const cy = r + 2
-      ctx.beginPath()
-      ctx.arc(cx, cy, r + 3, 0, Math.PI * 2)
-      ctx.fillStyle = '#ffffff'
-      ctx.fill()
+      const r = size * 0.15
+      const cx = size - r - 1
+      const cy = r + 1
       ctx.beginPath()
       ctx.arc(cx, cy, r, 0, Math.PI * 2)
       ctx.fillStyle = '#f02849'
