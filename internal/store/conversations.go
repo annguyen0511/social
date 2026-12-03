@@ -575,7 +575,14 @@ func (s *ConversationStore) Send(ctx context.Context, senderID int64, m *model.M
 		}
 		*m = got
 
-		return s.collectForMembers(ctx, tx, m.ConversationID)
+		// Người gửi và id tin đi kèm, để client biết tin của người khác thì
+		// mới kêu "ting", và nhiều tab chỉ kêu một lần cho mỗi tin.
+		//
+		// The sender and the message id go along, so a client only chimes for
+		// someone else's message, and several tabs chime once per message.
+		return s.collectForMembers(ctx, tx, m.ConversationID, realtime.Event{
+			Kind: realtime.KindMessage, ConversationID: m.ConversationID, MessageID: id, UserID: senderID,
+		})
 	})
 
 	if errors.Is(err, errAlreadySent) {

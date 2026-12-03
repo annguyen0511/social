@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import type { User } from '../../api/types'
 import { catchUp, refreshMessage } from '../messages/cache'
+import { chimeFor, unlockChime } from './chime'
 
 const BASE = import.meta.env.VITE_API_URL ?? ''
 
@@ -211,7 +213,22 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       // itself only fetches what is new — see catchUp.
       void queryClient.invalidateQueries({ queryKey: ['conversations'] })
 
-      const { conversation_id } = JSON.parse(event.data) as { conversation_id?: number }
+      const { conversation_id, message_id, user_id } = JSON.parse(event.data) as {
+        conversation_id?: number
+        message_id?: number
+        user_id?: number
+      }
+
+      // Tin của một người khác — không phải của mình từ tab khác, không phải
+      // dòng hệ thống — thì kêu "ting" nếu bạn đang ở chỗ khác. chimeFor tự
+      // lo chuyện nhiều tab và tab nào đang được nhìn.
+      //
+      // Someone else's message — not one's own from another tab, not a
+      // system line — chimes if you are elsewhere. chimeFor sorts out the
+      // several-tabs case and which tab is being looked at.
+      const me = queryClient.getQueryData<User>(['users', 'me'])
+      if (message_id && user_id && me && user_id !== me.id) chimeFor(message_id)
+
       if (conversation_id) {
         // Có tin mới thì thôi hiện "đang gõ": thường chính người đó vừa gửi.
         // Nếu họ vẫn gõ tiếp, cú huých kế tiếp sẽ hiện lại trong vài giây.
@@ -251,8 +268,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // No onerror handling needed: EventSource reconnects on its own. It
     // only gives up on an outright refusal such as a 401 — and by then
     // AppLayout has already spotted the dead session through its own query.
+    const lockChime = unlockChime()
     const timers = typingTimers.current
     return () => {
+      lockChime()
       source.close()
       clearTimeout(stall.current)
       timers.forEach(clearTimeout)

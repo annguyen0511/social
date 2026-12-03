@@ -7,6 +7,7 @@ import { MessageDock } from '../messages/MessageDock'
 import { disablePush, syncPush } from '../messages/push'
 import { ComposerProvider } from '../posts/ComposerProvider'
 import { RealtimeProvider } from '../realtime/RealtimeProvider'
+import { TabBadge } from '../realtime/TabBadge'
 import { SettingsProvider } from '../settings/SettingsProvider'
 import { UserSearch } from '../users/UserSearch'
 import { AppSidebar } from './AppSidebar'
@@ -87,6 +88,7 @@ export function AppLayout() {
         <div className="min-h-dvh">
           <AppSidebar me={me.data} onLogout={() => logout.mutate()} loggingOut={logout.isPending} />
           <MessageDock />
+          <TabBadge />
 
           {/* Chừa đúng bề rộng của thanh bên. Thanh bên dùng position: fixed nên
               nó không tự đẩy nội dung sang.

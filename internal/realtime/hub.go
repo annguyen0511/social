@@ -62,12 +62,15 @@ type Event struct {
 	// nhất là thành viên của chính cuộc đó.
 	ConversationID int64 `json:"conversation_id,omitempty"`
 
-	// Set only for KindReaction: which message to fetch again.
-	// Chỉ có với KindReaction: tin nào cần tải lại.
+	// KindReaction: which message to fetch again. KindMessage: the new
+	// message, when a person sent it rather than the system.
+	//
+	// KindReaction: tin nào cần tải lại. KindMessage: tin vừa tới, khi do
+	// một người gửi chứ không phải hệ thống.
 	MessageID int64 `json:"message_id,omitempty"`
 
-	// Set only for KindTyping: who is typing.
-	// Chỉ có với KindTyping: ai đang gõ.
+	// KindTyping: who is typing. KindRead: who read. KindMessage: who sent it.
+	// KindTyping: ai đang gõ. KindRead: ai đã đọc. KindMessage: ai đã gửi.
 	UserID int64 `json:"user_id,omitempty"`
 }
 
