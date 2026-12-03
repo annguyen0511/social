@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, CornerUpLeft, ImagePlus, Loader2, RotateCw, SendHorizontal, X } from 'lucide-react'
+import { ArrowLeft, CornerUpLeft, ImagePlus, Loader2, RotateCw, SendHorizontal, Smile, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from 'cn'
@@ -22,6 +23,7 @@ import {
   newClientID,
   replaceMessage,
 } from './cache'
+import { EmojiGrid } from './EmojiGrid'
 import { GroupAvatar } from './GroupAvatar'
 import { GroupPanel } from './GroupPanel'
 import { OnlineDot } from './OnlineDot'
@@ -784,6 +786,7 @@ function Composer({
   const [content, setContent] = useState('')
   const lastTyping = useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
+  const textarea = useRef<HTMLTextAreaElement>(null)
   const trimmed = content.trim()
   const ready = trimmed.length > 0 && trimmed.length <= MAX_LENGTH
 
@@ -838,6 +841,24 @@ function Composer({
     if (event.key === 'Escape' && replyTo) onCancelReply()
   }
 
+  // Emoji chèn vào đúng chỗ con trỏ đang đứng (hoặc thay phần đang bôi đen),
+  // không phải luôn ở cuối. Ô soạn tin không có focus lúc bảng chọn đang mở,
+  // nhưng vẫn nhớ vị trí con trỏ cuối cùng, nên đọc được từ đó.
+  //
+  // An emoji goes in where the cursor stands (or replaces the selection),
+  // not always at the end. The composer has no focus while the picker is
+  // open, but still remembers its last cursor position, so it can be read.
+  const insertEmoji = (emoji: string) => {
+    const el = textarea.current
+    const start = el?.selectionStart ?? content.length
+    const end = el?.selectionEnd ?? content.length
+    const next = content.slice(0, start) + emoji + content.slice(end)
+    if (next.length > MAX_LENGTH) return
+    setContent(next)
+    const caret = start + emoji.length
+    requestAnimationFrame(() => el?.setSelectionRange(caret, caret))
+  }
+
   // Ảnh gửi đi cùng chữ đang gõ làm chú thích, như các ứng dụng chat khác.
   // A picture goes out with whatever is typed as its caption, as other chat
   // apps do.
@@ -877,6 +898,7 @@ function Composer({
           <ImagePlus />
         </Button>
         <Textarea
+          ref={textarea}
           value={content}
           onChange={onChange}
           onKeyDown={onKeyDown}
@@ -888,10 +910,51 @@ function Composer({
           className="max-h-40 min-h-9 resize-none"
           autoFocus
         />
+        <EmojiButton disabled={!conversation} onPick={insertEmoji} onClose={() => textarea.current?.focus()} />
         <Button type="submit" size="icon-lg" disabled={!ready || !conversation} aria-label="Gửi">
           <SendHorizontal />
         </Button>
       </form>
     </div>
+  )
+}
+
+/**
+ * The emoji button in the composer. The picker stays open after each pick,
+ * so several can go in one after another, and closing it hands focus back
+ * to the text box rather than to the button, so typing can carry on.
+ *
+ * Nút emoji trong ô soạn tin. Bảng chọn vẫn mở sau mỗi lần chọn, để chèn
+ * được nhiều cái liên tiếp, và khi đóng thì trả focus về ô nhập chữ chứ không
+ * về nút, để gõ tiếp được ngay.
+ */
+function EmojiButton({
+  disabled,
+  onPick,
+  onClose,
+}: {
+  disabled: boolean
+  onPick: (emoji: string) => void
+  onClose: () => void
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="ghost" size="icon-lg" aria-label="Chèn emoji" disabled={disabled}>
+          <Smile />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="end"
+        className="w-auto p-0"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          onClose()
+        }}
+      >
+        <EmojiGrid onPick={onPick} />
+      </PopoverContent>
+    </Popover>
   )
 }
