@@ -35,8 +35,22 @@ export function unlockChime(): () => void {
   }
 }
 
-function play() {
-  if (!audio || audio.state !== 'running') return
+async function play() {
+  if (!audio) return
+  // Máy ngủ dậy hay hệ điều hành đổi thiết bị âm thanh có thể làm nó tạm
+  // dừng. Trang đã từng được tương tác nên được phép bật lại mà không cần
+  // thêm cú bấm nào.
+  //
+  // Waking from sleep or the OS switching audio devices can suspend it. The
+  // page has already been interacted with, so it may resume without another
+  // click.
+  if (audio.state !== 'running') {
+    try {
+      await audio.resume()
+    } catch {
+      return
+    }
+  }
   const now = audio.currentTime
   // Hai nốt đi lên (A5 rồi E6): đủ để nghe ra là tin nhắn, đủ ngắn để không phiền.
   // Two rising notes (A5 then E6): enough to tell it is a message, short enough not to grate.
@@ -61,9 +75,18 @@ function play() {
 // The last message some tab has claimed, shared between tabs.
 const CLAIM_KEY = 'chime.last'
 
-// Tab nền chờ chừng này trước khi kêu, để tab đang được nhìn kịp nhận trước.
-// A background tab waits this long before chiming, so a tab being looked at can claim first.
-const HIDDEN_DELAY_MS = 300
+// Tab không được nhìn chờ chừng này trước khi kêu, để tab đang được nhìn kịp nhận trước.
+// A tab not being looked at waits this long before chiming, so one that is can claim first.
+const AWAY_DELAY_MS = 300
+
+// "Đang được nhìn" là vừa hiện vừa có focus. Chỉ xét hiện thôi là chưa đủ: một
+// cửa sổ trình duyệt để cạnh một ứng dụng khác vẫn "hiện", dù bạn đang làm
+// việc ở ứng dụng kia.
+//
+// "Being looked at" is visible and focused. Visible alone is not enough: a
+// browser window left beside another app is still "visible" while you are
+// working in that other app.
+const attended = () => document.visibilityState === 'visible' && document.hasFocus()
 
 // Đọc rồi ghi id đã nhận; trả về true nếu tab này là tab nhận được. Ghi đè số
 // lớn hơn mới tính, nên tin cũ tới muộn không làm kêu lại.
@@ -82,31 +105,32 @@ function claim(messageID: number): boolean {
 
 /**
  * Chimes once for a new message from someone else, unless one of your tabs
- * is being looked at.
+ * is being looked at — visible and focused.
  *
- * Every open tab receives the same event. A visible tab claims the message
- * silently — you are already looking, and the inbox updates in front of you.
- * A hidden tab waits a moment, then claims and chimes only if nobody has.
+ * Every open tab receives the same event. A tab being looked at claims the
+ * message silently — you are already there, and the inbox updates in front
+ * of you. Any other tab waits a moment, then claims and chimes only if
+ * nobody has.
  * The Web Locks API makes the read-then-write of the claim one step across
  * tabs, so two hidden tabs cannot both win.
  *
  * Kêu một lần cho tin mới từ người khác, trừ khi có một tab của bạn đang được
- * nhìn.
+ * nhìn — vừa hiện vừa có focus.
  *
- * Mọi tab đang mở đều nhận cùng một sự kiện. Tab đang hiện nhận tin đó trong
- * im lặng — bạn đang nhìn rồi, hộp thư cập nhật ngay trước mắt. Tab ẩn chờ
- * một chút, rồi chỉ nhận và kêu nếu chưa ai nhận. Web Locks API biến việc đọc
+ * Mọi tab đang mở đều nhận cùng một sự kiện. Tab đang được nhìn nhận tin đó
+ * trong im lặng — bạn đang ở đó rồi, hộp thư cập nhật ngay trước mắt. Các tab
+ * khác chờ một chút, rồi chỉ nhận và kêu nếu chưa ai nhận. Web Locks API biến việc đọc
  * rồi ghi thành một bước duy nhất giữa các tab, nên hai tab ẩn không thể cùng
  * thắng.
  */
 export function chimeFor(messageID: number) {
   const decide = () => {
     const mine = claim(messageID)
-    if (mine && document.visibilityState === 'hidden') play()
+    if (mine && !attended()) void play()
   }
   const locked = () =>
     navigator.locks ? void navigator.locks.request('chime', decide).catch(() => {}) : decide()
 
-  if (document.visibilityState === 'visible') locked()
-  else setTimeout(locked, HIDDEN_DELAY_MS)
+  if (attended()) locked()
+  else setTimeout(locked, AWAY_DELAY_MS)
 }
