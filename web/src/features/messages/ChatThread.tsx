@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, CornerUpLeft, ImagePlus, Loader2, RotateCw, SendHorizontal, Smile, X } from 'lucide-react'
@@ -768,6 +768,10 @@ function TypingLine({ typers, names }: { typers: number[]; names: Map<number, st
   )
 }
 
+// Những loại ảnh server nhận cho tin nhắn.
+// The picture types the server takes for a message.
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif']
+
 function Composer({
   conversationID,
   conversation,
@@ -787,8 +791,18 @@ function Composer({
   const lastTyping = useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const textarea = useRef<HTMLTextAreaElement>(null)
+  // Ảnh đang chờ gửi, đã chọn hoặc dán vào, kèm URL để xem trước.
+  // The picture waiting to be sent, picked or pasted, with a URL to preview it.
+  const [image, setImage] = useState<{ file: File; url: string } | null>(null)
   const trimmed = content.trim()
-  const ready = trimmed.length > 0 && trimmed.length <= MAX_LENGTH
+  const ready = (trimmed.length > 0 || image !== null) && trimmed.length <= MAX_LENGTH
+
+  // Ảnh xem trước bị bỏ đi (thay, gỡ, đã gửi, hay rời cuộc) thì trả lại bộ nhớ.
+  // A preview that is dropped (replaced, removed, sent, or the chat left) gives
+  // its memory back.
+  useEffect(() => () => {
+    if (image) URL.revokeObjectURL(image.url)
+  }, [image])
 
   if (conversation && !conversation.can_message) {
     return (
@@ -805,7 +819,12 @@ function Composer({
   const submit = (event?: FormEvent) => {
     event?.preventDefault()
     if (!ready) return
-    onSend(trimmed)
+    if (image) {
+      onSendImage(image.file, trimmed)
+      setImage(null)
+    } else {
+      onSend(trimmed)
+    }
     setContent('')
     lastTyping.current = 0
   }
@@ -859,15 +878,41 @@ function Composer({
     requestAnimationFrame(() => el?.setSelectionRange(caret, caret))
   }
 
-  // Ảnh gửi đi cùng chữ đang gõ làm chú thích, như các ứng dụng chat khác.
-  // A picture goes out with whatever is typed as its caption, as other chat
-  // apps do.
+  // Ảnh chọn hay dán vào chưa đi ngay: nó nằm trên ô soạn tin để xem lại,
+  // rồi đi khi bấm gửi, cùng chữ đang gõ làm chú thích — như các ứng dụng chat
+  // khác.
+  //
+  // A picked or pasted picture does not go at once: it sits above the
+  // composer to be looked over, then goes on send, with whatever is typed as
+  // its caption — as other chat apps do.
+  const stageImage = (file: File) => {
+    setImage({ file, url: URL.createObjectURL(file) })
+    textarea.current?.focus()
+  }
+
   const onPickImage = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
+    if (file) stageImage(file)
+  }
+
+  // Dán một ảnh (ảnh chụp màn hình, ảnh copy từ trang khác) là đặt nó vào chờ
+  // gửi. Nếu clipboard có cả chữ thì chữ thắng: copy từ Word hay Excel mang
+  // theo cả một tấm ảnh của chính đoạn chữ đó, và người ta muốn dán chữ.
+  //
+  // Pasting a picture (a screenshot, an image copied from another page)
+  // stages it. If the clipboard holds text too, the text wins: copying from
+  // Word or Excel brings along a picture of that very text, and what is
+  // wanted is the text.
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (event.clipboardData.getData('text/plain')) return
+    const item = Array.from(event.clipboardData.items).find(
+      (i) => i.kind === 'file' && IMAGE_TYPES.includes(i.type),
+    )
+    const file = item?.getAsFile()
     if (!file) return
-    onSendImage(file, trimmed)
-    setContent('')
+    event.preventDefault()
+    stageImage(file)
   }
 
   return (
@@ -885,8 +930,24 @@ function Composer({
         </div>
       )}
 
+      {image && (
+        <div className="px-4 pt-3">
+          <div className="relative w-fit">
+            <img src={image.url} alt="Ảnh sắp gửi" className="max-h-28 max-w-48 rounded-lg border border-border object-cover" />
+            <button
+              type="button"
+              onClick={() => setImage(null)}
+              aria-label="Bỏ ảnh"
+              className="absolute -top-2 -right-2 grid size-6 place-items-center rounded-full border border-border bg-background shadow hover:bg-muted"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <form onSubmit={submit} className="flex items-end gap-2 px-4 py-3">
-        <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/gif" hidden onChange={onPickImage} />
+        <input ref={fileInput} type="file" accept={IMAGE_TYPES.join(',')} hidden onChange={onPickImage} />
         <Button
           type="button"
           variant="ghost"
@@ -902,9 +963,10 @@ function Composer({
           value={content}
           onChange={onChange}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           rows={1}
           maxLength={MAX_LENGTH}
-          placeholder="Nhập tin nhắn"
+          placeholder={image ? 'Thêm chú thích' : 'Nhập tin nhắn'}
           aria-label="Nhập tin nhắn"
           disabled={!conversation}
           className="max-h-40 min-h-9 resize-none"
